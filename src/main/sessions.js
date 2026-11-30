@@ -245,6 +245,17 @@ class Sessions extends EventEmitter {
 
   write(id, data) { this.live.get(id)?.proc.write(data); }
 
+  // Text put in Claude Code's message box: as a paste while the TUI takes bracketed pastes (so
+  // its line breaks don't send it), on one line otherwise. Not sent, unless `submit`: then Enter
+  // follows a moment later, once the TUI has taken the paste in.
+  paste(id, text, { submit = false } = {}) {
+    const e = this.live.get(id);
+    if (!e) throw new Error('That session isn’t running');
+    const body = String(text || '').replace(/\x1b/g, '').replace(/\r\n?/g, '\n');
+    e.proc.write(e.modes.get('2004') === 'h' ? `\x1b[200~${body}\x1b[201~` : body.replace(/\s*\n\s*/g, ' '));
+    if (submit) setTimeout(() => { if (this.live.get(id) === e) e.proc.write('\r'); }, 150);
+  }
+
   // A session's terminal has one size, whoever is looking at it. A view that changes it is
   // heard by the others (the window, a phone), which can follow or take it back.
   resize(id, cols, rows) {

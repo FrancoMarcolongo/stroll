@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const INVOKE = new Set([
   'state:get', 'todo:add', 'todo:update', 'todo:delete', 'todo:handoff', 'todo:setStart', 'todo:startNow',
   'fs:complete', 'fs:peek', 'fs:refs', 'fs:display', 'dialog:pickFiles',
-  'session:create', 'session:buffer', 'session:kill', 'session:forget', 'session:rename', 'session:link',
+  'session:create', 'session:buffer', 'session:paste', 'session:lastReply', 'postcard:save', 'clock:place', 'session:kill', 'session:forget', 'session:rename', 'session:link',
   'session:clearRestorable', 'session:markRead', 'session:mute', 'sessions:clearClosed',
   'run:markRead', 'run:decide', 'run:allowAll', 'run:events', 'run:cancel', 'run:reviewed', 'run:forget', 'runs:clearFinished',
   'workflow:add', 'workflow:update', 'workflow:delete', 'workflow:start', 'workflow:prepare', 'workflow:dismiss',

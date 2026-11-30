@@ -1600,7 +1600,8 @@ function whatsNewModal(info, { all = false } = {}) {
 }
 
 let flashTimer = null;
-function flash(text, view, { error = false, ms = 4000 } = {}) {
+// `action`: [label, fn], a button on it (an Undo).
+function flash(text, view, { error = false, ms = 4000, action = null } = {}) {
   let el = $('#flash');
   if (!el) {
     el = document.createElement('div');
@@ -1610,6 +1611,13 @@ function flash(text, view, { error = false, ms = 4000 } = {}) {
   el.className = error ? 'error' : '';
   el.innerHTML = `${error ? ICON.alert : ''}<span></span>`;
   el.querySelector('span').textContent = text;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'btn sm';
+    b.textContent = action[0];
+    b.addEventListener('click', e => { e.stopPropagation(); el.remove(); action[1](); });
+    el.append(b);
+  }
   el.onclick = () => { if (view) navigate(view); el.remove(); };
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => el.remove(), ms);
@@ -1620,15 +1628,15 @@ const flashError = err => flash(errorText(err), null, { error: true, ms: 9000 })
 
 // ---------- actions ----------
 // Done with a to-do that still has live sessions: offer to end them (they stay resumable
-// under Closed). Reopening never asks.
+// under Closed). Reopening never asks. Resolves true once it's changed, false if it wasn't.
 function setTodoDone(id, done) {
   const t = todo(id);
-  if (!t) return undefined;
-  if (!done) return api.invoke('todo:update', id, { status: 'open' });
+  if (!t) return Promise.resolve(false);
+  if (!done) return api.invoke('todo:update', id, { status: 'open' }).then(() => true);
   const live = t.sessionIds.map(session).filter(s => s && s.live);
-  if (!live.length) return api.invoke('todo:update', id, { status: 'done' });
+  if (!live.length) return api.invoke('todo:update', id, { status: 'done' }).then(() => true);
   const many = live.length > 1;
-  modal(`
+  return new Promise(resolve => modal(`
     <h2>Mark “${esc(t.title)}” done?</h2>
     <div class="sub">${many ? `${live.length} sessions are` : 'A session is'} still open for this to-do. End ${many ? 'them' : 'it'} too? You can resume ${many ? 'them' : 'it'} later from Closed.</div>
     <ul class="confirm-list">${live.map(s => `<li>${sessionDot(s) === 'none' ? '' : dotHtml(sessionDot(s))}<div class="main"><div class="title">${esc(s.title || 'Untitled session')}</div><div class="sub">${esc(s.preview || STATE_TITLE[sessionState(s)] || '')}</div></div></li>`).join('')}</ul>
@@ -1641,6 +1649,7 @@ function setTodoDone(id, done) {
     const finish = async endSessions => {
       close();
       await api.invoke('todo:update', id, { status: 'done' });
+      resolve(true);
       if (endSessions) for (const s of live) await api.invoke('session:kill', s.id);
       flash(endSessions ? `Done · ended ${live.length} session${many ? 's' : ''}` : 'Done');
     };
@@ -1649,8 +1658,7 @@ function setTodoDone(id, done) {
     m.querySelector('[data-close]').addEventListener('click', close);
     m.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
     m.querySelector('[data-end]').focus();
-  });
-  return undefined;
+  }, () => resolve(false)));
 }
 
 // Resolves true for the confirm button, false however else it goes (Cancel, Escape, a click
@@ -2976,6 +2984,7 @@ function journeyRuns() {
       return {
         id: r.id, kind: 'run', title: r.title, dot: runDot(r), activity: r.activity || null, run: running ? 'running' : r.status === 'ready' ? 'done' : 'failed',
         current: r.id === open, status, preview: r.pendingApproval ? r.pendingApproval.detail || '' : running ? r.lastActivity || '' : plainText(r.result || r.error || '').slice(0, 160),
+        approval: r.pendingApproval ? { id: r.pendingApproval.id, summary: r.pendingApproval.summary, detail: r.pendingApproval.detail || '', rule: r.pendingApproval.rule || null } : null,
         say: journeySay({ dot: runDot(r), step: r.pendingApproval ? `permission to use ${(r.pendingApproval.detail || '').split(' ')[0]}` : r.lastActivity, title: r.title, run: running ? 'running' : r.status === 'ready' ? 'done' : 'failed' }),
         trailId: tr ? tr.id : null, trailTitle: tr?.title || '', trailOrder: tr?.order ?? 0,
       };
@@ -2997,6 +3006,112 @@ function journeySessions(here) {
         trailId: tr ? tr.id : null, trailTitle: tr?.title || '', trailOrder: tr?.order ?? 0,
       };
     });
+}
+
+// A trail's camp on the map, with the letters at its sign: the suggestions for its notes (and
+// whether shorter notes are drafted).
+function journeyCamp(t) {
+  return {
+    key: t.id, title: t.title, order: t.order ?? 0, condense: t.condense?.status === 'ready',
+    letters: (t.suggestions || []).map(x => ({ id: x.id, text: x.text, replaces: x.replaces && t.notes.includes(x.replaces) ? x.replaces : null, from: x.sessionTitle || null })),
+  };
+}
+
+// The open to-dos, for the boards in the camps: those on an active trail on its board, those on
+// none at the base camp.
+function journeyTodos() {
+  const active = new Set(activeTrails().map(t => t.id));
+  const now = Date.now();
+  return S.data.todos.filter(t => t.status === 'open' && (!t.trailId || active.has(t.trailId))).sort(byOrder).map(t => {
+    const due = Boolean(t.remindAt && !t.remindAck && Date.parse(t.remindAt) <= now);
+    const when = t.startAt ? `${t.startMode === 'run' ? 'Hands off to a background run' : 'Starts a session'} ${slotText(t.startAt)}`
+      : t.remindAt && !t.remindAck ? `${due ? 'Reminded you' : 'Reminds you'} ${slotText(t.remindAt)}` : '';
+    return {
+      id: t.id, title: t.title || 'Untitled to-do', trailId: t.trailId || null, preview: plainText(t.notes || '').slice(0, 140), when, due, starts: Boolean(t.startAt),
+      takenBy: [...(t.sessionIds || []).filter(id => session(id)?.live), ...(t.runIds || []).filter(id => run(id)?.status === 'running')],
+    };
+  });
+}
+
+// A note dropped on someone on the map: the to-do is linked to their session and put in its message
+// box, not sent: you read it there and press Enter.
+async function journeyHandTodo(todoId, sessionId) {
+  const t = todo(todoId);
+  const s = session(sessionId);
+  if (!t || !s?.live) return;
+  const text = `Here's a to-do for you: “${t.title}”${t.notes?.trim() ? `\n\n${t.notes.trim()}` : ''}`;
+  try {
+    if (!s.todoIds.includes(todoId)) await api.invoke('session:link', sessionId, todoId);
+    await api.invoke('session:paste', sessionId, text);
+    navigate({ type: 'session', id: sessionId });
+    flash(`Handed “${t.title}” to “${s.title || 'Untitled session'}”: it’s in the message box. Press Enter to send it.`, null, { ms: 6000 });
+  } catch (e) { flash(`Couldn’t hand it over: ${e.message || e}`, null, { error: true }); }
+}
+// A note thrown in the fire: the to-do is done (asking first about its sessions, as anywhere).
+// Resolves whether it was, for the note to come back out if not.
+async function journeyDoneTodo(todoId) {
+  const t = todo(todoId);
+  if (!t) return false;
+  try {
+    const done = await setTodoDone(todoId, true);
+    if (done) flash(`Done: “${t.title}”`, null, { ms: 7000, action: ['Undo', () => journeyUndoTodo(todoId)] });
+    return done;
+  } catch (e) { flashError(e); return false; }
+}
+async function journeyUndoTodo(todoId) {
+  const t = todo(todoId);
+  try {
+    await api.invoke('todo:update', todoId, { status: 'open' });
+    flash(`Back on the board: “${t?.title || 'the to-do'}”`, null, { ms: 3000 });
+  } catch (e) { flashError(e); }
+}
+// Said to someone from their card on the map: pasted in their session's message box and sent.
+async function journeyReply(sessionId, text) {
+  const s = session(sessionId);
+  try {
+    await api.invoke('session:paste', sessionId, text, { submit: true });
+    flash(`Sent to “${s?.title || 'Untitled session'}”`, { type: 'session', id: sessionId }, { ms: 3000 });
+  } catch (e) { flashError(e); }
+}
+async function journeyLetter(trailId, suggestionId, accept) {
+  try {
+    await api.invoke('trail:suggestion', trailId, suggestionId, accept, null);
+    if (accept) flash('Added to the notes', null, { ms: 1800 });
+  } catch (e) { flashError(e); }
+}
+// The map's own settings (its sounds, its season), kept here at once so a render before the
+// save comes back doesn't undo the click.
+function journeySetting(patch) {
+  S.data.config.journey = { ...S.data.config.journey, ...patch };
+  api.invoke('config:set', { journey: patch }).catch(flashError);
+}
+async function journeyPostcard(dataUrl) {
+  try {
+    const r = await api.invoke('postcard:save', dataUrl);
+    flash(r?.path ? `Postcard saved as ${r.path.split(/[\\/]/).pop()}, and copied` : 'Postcard copied: paste it anywhere', null, { ms: 4500 });
+  } catch (e) { flashError(e); }
+}
+async function journeyMoveTodo(todoId, trailId) {
+  const t = todo(todoId);
+  if (!t) return;
+  try {
+    await api.invoke('todo:update', todoId, { trailId });
+    flash(trailId ? `Moved “${t.title}” to “${trail(trailId)?.title || 'the trail'}”` : `Took “${t.title}” off its trail`, { type: 'todo', id: todoId });
+  } catch (e) { flash(`Couldn’t move it: ${e.message || e}`, null, { error: true }); }
+}
+async function journeyAddTodo(title, trailId) {
+  try {
+    const t = await api.invoke('todo:add', { title, trailId });
+    flash(`Pinned up “${title}”${trailId ? ` on “${trail(trailId)?.title || 'the trail'}”` : ''}`, t?.id ? { type: 'todo', id: t.id } : null);
+  } catch (e) { flash(`Couldn’t add it: ${e.message || e}`, null, { error: true }); }
+}
+// A wanderer's question, answered at the gate on the map: as on the run's page.
+async function journeyAnswer(runId, approvalId, decision, rule) {
+  if (run(runId)?.pendingApproval?.id !== approvalId) return;
+  try {
+    await api.invoke('run:decide', approvalId, decision, rule);
+    flash(rule ? `Allowed, and saved “${rule}” for future runs` : decision === 'allow' ? 'Allowed once' : 'Denied', { type: 'run', id: runId });
+  } catch (e) { flash(`Couldn’t answer it: ${e.message || e}`, null, { error: true }); }
 }
 
 async function journeyMove(id, trailId) {
@@ -3036,10 +3151,30 @@ function renderDock() {
   const open = (id, kind) => navigate({ type: kind === 'run' ? 'run' : 'session', id });
   // A click on a camp's tent: a new session on its trail (the base camp's: on none). A walker
   // dropped on another trail's camp moves its session there; on any tent, ends it.
-  if (!journeyView) journeyView = Journey.create($('#dock-journey'), { onOpen: open, onCamp: trailId => startModal([], { trailId }), onMove: journeyMove, onEnd: journeyEnd });
+  // A note on a board opens its to-do; dropped on a tent, a session for it is filled in; on
+  // someone, it's handed to their session; on another camp, it moves there.
+  if (!journeyView) {
+    journeyView = Journey.create($('#dock-journey'), {
+      onOpen: open, onCamp: trailId => startModal([], { trailId }), onMove: journeyMove, onEnd: journeyEnd,
+      onTodo: id => navigate({ type: 'todo', id }), onStartTodo: (id, trailId) => startModal([id], { trailId }),
+      onHandTodo: journeyHandTodo, onMoveTodo: journeyMoveTodo, onAddTodo: journeyAddTodo,
+      onTrail: trailId => navigate(trailId ? { type: 'trail', id: trailId } : { type: 'home' }), onAnswer: journeyAnswer,
+      onDoneTodo: journeyDoneTodo, onUndoTodo: journeyUndoTodo, onSendTodo: id => handoffModal([id]),
+      onReply: journeyReply, onLastReply: id => api.invoke('session:lastReply', id), onLetter: journeyLetter,
+      onSound: on => journeySetting({ sound: on }), onPostcard: journeyPostcard,
+      sound: Boolean(S.data.config.journey?.sound),
+      onSeason: season => journeySetting({ season }), season: S.data.config.journey?.season || 'auto',
+      onTime: time => journeySetting({ time }), time: S.data.config.journey?.time || null,
+    });
+    // Where the computer is (from its time zone), for sunrise and sunset on the map.
+    api.invoke('clock:place').then(p => journeyView?.place(p)).catch(() => {});
+  }
   if (!stripView) stripView = Journey.create($('#dock-strip-people'), { mode: 'strip', onOpen: open });
   const people = journeyPeople();
-  journeyView.update(people, activeTrails().map(t => ({ key: t.id, title: t.title, order: t.order ?? 0 })));
+  journeyView.sound(Boolean(S.data.config.journey?.sound));
+  journeyView.season(S.data.config.journey?.season || 'auto');
+  journeyView.time(S.data.config.journey?.time || null);
+  journeyView.update(people, activeTrails().map(journeyCamp), journeyTodos());
   stripView.update(people);
   journeyView.visible(map || (side === 'open' && tab === 'journey'));
   stripView.visible(side === 'strip');

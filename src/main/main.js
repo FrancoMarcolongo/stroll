@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, nativeImage, powerSaveBlocker, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, nativeImage, clipboard, powerSaveBlocker, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL, fileURLToPath } = require('url');
@@ -18,6 +18,8 @@ const { condenseNotes, killAll: killCondenses } = require('./condense');
 const { cleanWriteDirs } = require('./writable');
 const { Remote, notifyMode, phonesWanted } = require('./remote');
 const { Sessions } = require('./sessions');
+const { lastAssistantText } = require('./transcript');
+const { whereabouts } = require('./whereabouts');
 const { Runs } = require('./runs');
 const { Approvals } = require('./approvals');
 const { Server, writeHookSettings, writeMcpConfig } = require('./server');
@@ -445,6 +447,7 @@ function publicConfig() {
     remote: { enabled: Boolean(config.remote?.enabled), relayUrl: config.remote?.relayUrl || '', notify: notifyMode(config.remote?.notify) },
     sidebar: config.sidebar,
     layout: config.layout,
+    journey: { sound: Boolean(config.journey?.sound), season: config.journey?.season || 'auto', time: config.journey?.time || { mode: 'auto', hour: 13 } },
     claudePath: config.claudePath,
     claudeMissing: !config.claudePath,
     version: app.getVersion(),
@@ -703,6 +706,29 @@ function registerIpc() {
   // TUI's own queries (cursor position, colours, focus), which would clear "unread" instantly.
   // Seen = opening the session, or returning to the window while it's on screen.
   on('session:write', (id, data) => sessions.write(id, data));
+  handle('session:paste', (id, text, opts) => sessions.paste(id, text, opts));
+  // Claude's last reply in a session, for the journey's card by its walker.
+  handle('session:lastReply', id => {
+    const s = store.session(id);
+    const text = s ? lastAssistantText(s.transcriptPath) : null;
+    return text ? text.slice(0, 6000) : null;
+  });
+  // Where the computer is, roughly, for the journey's sunrise and sunset.
+  handle('clock:place', () => whereabouts());
+  // A picture of the journey: copied to the clipboard, and saved where the user says.
+  handle('postcard:save', async dataUrl => {
+    const img = nativeImage.createFromDataURL(String(dataUrl || ''));
+    if (img.isEmpty()) throw new Error('The picture came out empty');
+    clipboard.writeImage(img);
+    const day = new Date().toISOString().slice(0, 10);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Save the postcard', defaultPath: path.join(app.getPath('desktop'), `Stroll journey ${day}.png`),
+      filters: [{ name: 'PNG image', extensions: ['png'] }],
+    });
+    if (canceled || !filePath) return { copied: true, path: null };
+    fs.writeFileSync(filePath, img.toPNG());
+    return { copied: true, path: filePath };
+  });
   on('session:interrupt', id => sessions.interruptHint(id));
   // Read hides the dot (and dismisses a "needs you" until the next real event); unread shows
   // the blue "your turn" dot again.

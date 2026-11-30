@@ -2,6 +2,36 @@
 
 Stroll shows the new sections here once, after an update. **Settings › Updates › What's new** shows them all again.
 
+## 0.21.0 — 2026-11-30
+
+### Notice boards
+- **Each camp has a notice board with its trail's open to-dos** (the base camp's: those on no trail). A pin says what kind it is (blue: starts on its own, yellow: its reminder is due), and a tab in someone's colours says who's on it. Click a note to open its to-do, or **click the board to pin up a new one.**
+- **Take a note down and carry it:** onto a tent for a new session for it, onto someone to hand it to their session (it lands in their message box for you to send), onto another camp to move it to that trail.
+- **Throw it in the campfire to mark it done.** For a few seconds a click on the smoke (or Undo) pulls it back out. **Drop it on the gate to hand it off** to a background run.
+
+### Answer from the map
+- **Click someone on the deck** to read Claude's last reply and answer it right there. Click someone at the gate to see what they need.
+- **Click a background run waiting at the gate** to allow it once, always allow, or deny it, in a card by it.
+- **Letters hang on a camp's sign** when sessions suggest lines for its notes: add each one, or throw it away.
+
+### Your dog
+- **Your dog naps by the base camp,** and when someone needs you it trots over and sits with them. Click it to go to them.
+
+### Weather, seasons and the time of day
+- **Rain hangs over a camp whose background run went wrong,** until you've looked at it.
+- **The seasons follow the date** (the other way round south of the equator): blossom in spring, turning leaves in autumn, snow and a frozen pond edge in winter. **The dial in the map's corner** picks one by hand, or Auto.
+- **The time of day has its own dial beside it.** Auto follows today's sunrise and sunset where you are (worked out from your time zone, nothing sent anywhere), Standard keeps 6:30 to 19:30, Manual stays at a time you pick on a slider.
+- **Every hour looks a little different:** shadows swing round with the sun and lengthen early and late, the light warms and cools, clouds come and go by the hour, mist lies some mornings, and the sun (or the moon) crosses the pond.
+
+### Now and then
+- **Poke things:** the fire throws sparks, a stone skips on the pond, a tree shakes off its leaves, a firefly flies off at night.
+- **A bird flies over** now and then (geese in autumn, a bat at night), and sometimes something rarer comes by: a deer at dawn or dusk, an owl at night, a rabbit, a shooting star in the pond.
+- Walkers stretch when their turn's done and wave at their tent before going in; wanderers bow.
+
+### Sound and a postcard
+- **Sounds, off unless you turn them on** in the map's top-right corner: a crackle, splashes, birdsong, a bell when someone reaches the gate.
+- **The camera there makes a postcard** of the map: copied, and saved where you say.
+
 ## 0.20.0 — 2026-11-26
 
 ### Carry a walker

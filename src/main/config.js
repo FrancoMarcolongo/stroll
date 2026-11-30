@@ -61,6 +61,10 @@ const DEFAULT_CONFIG = {
   // The window's columns: the menu on the left, what's open in the middle, the side panel on the
   // right. menu: 'open' | 'closed'. side: 'open' | 'strip' (a narrow column of who's at work) |
   // 'off'. Widths in px; sideTab: which of the side panel's views shows ('journey' | 'trail').
+  // The journey's sounds (made in journey.js), off until turned on from the map; its season,
+  // 'auto' (from the date) or one picked on the map's dial; its time of day: mode 'auto' (the
+  // sun where you are), 'standard' (the map's own day by the clock) or 'manual' (at `hour`).
+  journey: { sound: false, season: 'auto', time: { mode: 'auto', hour: 13 } },
   layout: { menu: 'open', side: 'strip', menuWidth: 296, sideWidth: 380, sideTab: 'journey', stage: 'console', consoleWidth: null },
 };
 
