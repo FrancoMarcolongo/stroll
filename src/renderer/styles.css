@@ -126,9 +126,10 @@ body.resizing #terminals { pointer-events: none; }
 .journey-seg .btn.on { background: var(--bg-active); color: var(--text); }
 .journey-time-range { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; margin: 4px 0 0; background: transparent; cursor: pointer; }
 .journey-time-range:focus { outline: none; }
-/* The track is the day itself: night, dawn, the day, dusk, night (sunrise 6:30, sunset 19:30). */
+/* The track is the day itself: night, dawn, the day, dusk, night, as long as each is today where
+   you are (--day, from the map; this one is the standard day, sunrise 6:30 and sunset 19:30). */
 .journey-time-range::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; border: 1px solid var(--line);
-  background: linear-gradient(90deg, #2a3462 0%, #2a3462 20%, #6f5a95 24%, #d98f7f 27%, #f6d9b8 33%, #cfe8f5 54%, #ffe2b8 68%, #f09454 77%, #b85f86 81%, #6f5a95 85%, #2a3462 91%, #2a3462 100%); }
+  background: var(--day, linear-gradient(90deg, #2a3462 0%, #2a3462 20%, #6f5a95 24%, #d98f7f 27%, #f6d9b8 33%, #cfe8f5 54%, #ffe2b8 68%, #f09454 77%, #b85f86 81%, #6f5a95 85%, #2a3462 91%, #2a3462 100%)); }
 .journey-time-range::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #f4ecd8; border: 2px solid #6b482e; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); }
 .journey-time-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent-soft); }
 .journey-time-row { display: grid; gap: 2px; }

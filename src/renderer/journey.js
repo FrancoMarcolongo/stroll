@@ -1,7 +1,8 @@
 // The journey: every live session is a walker, and where they stand says what they're doing.
 // In the middle is the hub, where the work happens; close around it, a clearing in the woods for
 // each trail, its camp, there even with nobody out (and the base camp for sessions on no trail).
-// A click on a camp's tent starts a new session on that trail. A session's walker can be picked
+// A click on a camp's tent starts a new session on that trail; on its sign, opens the trail (a
+// right-click on the camp, the trail's menu). A session's walker can be picked
 // up: dropped on another trail's camp, the session moves to that trail; on any tent, it ends
 // (once you say so). Dropped anywhere else, it makes for the nearest path and goes on from there,
 // grumbling if you left it in the woods.
@@ -18,7 +19,9 @@
 // while sessions have lines to suggest for its notes. Your dog naps by the base camp's tent and
 // goes to sit with whoever needs you; a click on it takes you to them. Rain hangs over a camp
 // whose run went wrong until you've looked. The seasons follow the date (or the dial in the
-// corner), and now and then something rare comes by: a deer, an owl, a rabbit; birds fly over.
+// corner). Once in a long while something comes by, rare enough to forget it can: a deer or a
+// rabbit by day, an owl or a falling star by night; birds fly over every few minutes. Rarer
+// still, an eclipse of the sun turns the light amber, with the moon crossing the sun in the pond.
 // The light follows the time of day: the sun where you are (Auto: sunrise and sunset from the time
 // zone's place), the map's own day by the clock (Standard), or a time you pick (Manual), on the
 // dial beside the season's. Shadows swing round with the sun, clouds come and go by the hour, mist
@@ -1315,17 +1318,60 @@
       K(27 - half, 2 + j, half * 2, 1, j === 6 ? P.woodD : j % 2 ? P.roof : P.roofL);
     }
     K(26, 1, 2, 1, P.roofL);
-    // the rock: a mossy boulder with a flat top to sit on, and pebbles round it;
+    // the rock: a big boulder to sit on with two smaller ones by it, lumpy and in facets lit from
+    // the top left, moss on top (snow in winter), grass at its foot and pebbles round it;
     const Rk = (x, y, w, hgt, c) => H(x + hub.rockAt[0], y + hub.rockAt[1], w, hgt, c);
-    Rk(134, 31, 36, 3, 'rgba(8,20,14,0.3)');
-    for (let j = -10; j <= 10; j += 1) {
-      const w = Math.round(17 * Math.sqrt(1 - (j / 10.5) ** 2));
-      Rk(150 - w, 21 + j, w * 2, 1, j > 4 ? P.stoneD : j < -5 ? P.stoneL : P.stone);
-      if (j > -10 && j < 6) { Rk(150 - w, 21 + j, 1, 1, P.stoneD); }
+    {
+      const ROCK = ['#4f555c', '#666d74', '#80878e', '#9ca2a8', '#bcc1c6']; // dark to light
+      const EDGE = '#3a3f45';
+      const L = [-0.5, -0.66, 0.56]; // the light: from the top left, and above
+      const noise = (x, y) => (((x * 73856093) ^ (y * 19349663)) >>> 0) % 100;
+      // [cx, cy, rx, ry, lumpiness phase, facet seeds]
+      const stones = [
+        [150, 20, 17, 11, 0.7, [[-0.55, -0.45], [0, -0.6], [0.5, -0.4], [-0.75, 0.15], [-0.25, 0.2], [0.3, 0.25], [0.75, 0.1], [-0.1, 0.65], [0.5, 0.65]]],
+        [135, 28, 5.5, 3.6, 2.1, [[-0.4, -0.3], [0.4, -0.2], [0, 0.5]]],
+        [168, 27, 8.5, 5.6, 4.2, [[-0.4, -0.45], [0.35, -0.35], [-0.45, 0.35], [0.4, 0.4]]],
+      ];
+      Rk(127, 29, 52, 3, 'rgba(8,20,14,0.22)'); Rk(131, 30, 44, 3, 'rgba(8,20,14,0.2)'); // where they meet the ground
+      for (const [cx, cy, rx, ry, ph, seeds] of stones) {
+        // Inside: an ellipse made lumpy, its base cut flat where it sits on the ground.
+        const shape = (x, y) => {
+          const dx = (x + 0.5 - cx) / rx; const dy = (y + 0.5 - cy) / ry;
+          const a = Math.atan2(dy, dx);
+          const rr = 1 + 0.07 * Math.sin(3 * a + ph) + 0.045 * Math.sin(5 * a + ph * 2.3);
+          return dy < 0.82 && dx * dx + dy * dy <= rr * rr ? [dx / rr, dy / rr] : null;
+        };
+        const tone = ([nx, ny], bias) => {
+          const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+          const i = nx * L[0] + ny * L[1] + nz * L[2] + bias;
+          return i > 0.86 ? 4 : i > 0.66 ? 3 : i > 0.42 ? 2 : i > 0.16 ? 1 : 0;
+        };
+        // Each facet is flat: lit as the rock is at its seed.
+        const facets = seeds.map(([sx, sy], k) => ({ sx, sy, t: tone([sx * 0.95, sy * 0.95], ((k * 37) % 7 - 3) * 0.03) }));
+        for (let y = Math.floor(cy - ry - 2); y <= Math.ceil(cy + ry); y += 1) {
+          for (let x = Math.floor(cx - rx - 2); x <= Math.ceil(cx + rx + 2); x += 1) {
+            const n = shape(x, y);
+            if (!n) continue;
+            const edge = !shape(x - 1, y) || !shape(x + 1, y) || !shape(x, y - 1) || !shape(x, y + 1);
+            if (edge) { Rk(x, y, 1, 1, EDGE); continue; }
+            let best = facets[0]; let bd = Infinity;
+            for (const f of facets) { const d = (n[0] - f.sx) ** 2 + ((n[1] - f.sy) * 1.3) ** 2; if (d < bd) { bd = d; best = f; } }
+            let col = ROCK[best.t];
+            // the top: moss in clumps (in winter, a cap of snow)
+            const top = n[1] < -0.38 - (n[0] > 0 ? 0.12 : 0);
+            if (top && winter) col = n[1] < -0.62 || noise(x >> 1, y) % 3 ? '#e9eff2' : '#d4dee4';
+            else if (top && noise(x >> 1, y >> 1) < 55) col = noise(x, y) < 30 ? '#86a85c' : P.moss;
+            Rk(x, y, 1, 1, col);
+          }
+        }
+      }
+      // a crack down the big one's face, and grass at their foot;
+      for (const [x, y] of [[147, 18], [146, 19], [146, 20], [145, 21], [145, 22]]) Rk(x, y, 1, 1, ROCK[0]);
+      for (const [x, y, h] of [[132, 30, 2], [139, 29, 3], [141, 30, 2], [156, 30, 2], [161, 31, 3], [175, 31, 2], [177, 30, 2]]) {
+        Rk(x, y - h + 1, 1, h, winter ? '#9aa88a' : season === 'autumn' ? '#a89a58' : P.tuftL);
+      }
     }
-    for (let i = 0; i < 9; i += 1) Rk(140 + i * 2 + (i % 2), 11 + (i % 3 === 0 ? 0 : 1), 2, 1, P.moss);
-    Rk(137, 13, 5, 1, '#d5d9dd'); Rk(158, 24, 6, 1, P.stoneD); Rk(143, 27, 4, 1, P.stoneD); Rk(152, 20, 1, 4, P.stoneD);
-    for (const [x, y] of [[130, 30], [170, 28], [166, 33]]) { Rk(x, y, 3, 2, P.stone); Rk(x, y, 2, 1, P.stoneL); }
+    for (const [x, y] of [[126, 31], [179, 30], [158, 35]]) { Rk(x, y, 3, 2, P.stone); Rk(x, y, 2, 1, P.stoneL); Rk(x + 2, y + 1, 1, 1, P.stoneD); }
     // the campfire: crossed logs in a ring of stones, and two logs to sit on;
     for (let i = 0; i < 12; i += 1) {
       const t = (i / 12) * Math.PI * 2;
@@ -1528,7 +1574,7 @@
 
   function create(host, {
     mode = 'map', onOpen = () => {}, onCamp = () => {}, onMove = () => {}, onEnd = () => {},
-    onTodo = () => {}, onStartTodo = () => {}, onHandTodo = () => {}, onMoveTodo = () => {}, onAddTodo = () => {}, onTrail = () => {}, onAnswer = () => {},
+    onTodo = () => {}, onStartTodo = () => {}, onHandTodo = () => {}, onMoveTodo = () => {}, onAddTodo = () => {}, onTrail = () => {}, onTrailMenu = () => {}, onAnswer = () => {},
     onDoneTodo = () => true, onUndoTodo = () => {}, onSendTodo = () => {}, onReply = () => {}, onLastReply = () => null, onLetter = () => {},
     onSound = () => {}, onPostcard = () => {}, sound = false, onSeason = () => {}, season: seasonInit = 'auto',
     onTime = () => {}, time: timeInit = null,
@@ -1582,6 +1628,7 @@
     const homeOf = p => p.trailId || 'camp';
     let camps = []; // the trails, each with its camp: [{ key, title, order }]
     let hoverCamp = null; // the clearing whose tent is under the pointer
+    let hoverSign = null; // the clearing whose sign is
     // A walker picked up: { w, from, dx, dy, target } while it's carried, where it was picked up
     // from, the pointer's offset from its feet, and what dropping it now would do.
     let drag = null;
@@ -1607,9 +1654,22 @@
     // Your dog: where it is, the way it's going and who it's off to (by id), or napping at home.
     const dog = { x: 0, y: 0, legs: [], dir: 'right', placed: false, target: null, sat: 0, woke: 0, barked: 0, box: null };
     // The rare things (a deer, an owl, a rabbit, a shooting star in the pond) and what flies over.
+    // They're meant to be a surprise: one comes by every hour and a half or so on average, so you
+    // forget they can, and then one day there's a deer. Rarer still, an eclipse of the sun. The
+    // clocks for them only run while the map is on screen (shown).
+    const SIGHTING_MS = 90 * 60000;
+    const ECLIPSE_MS = 100 * 3600000;
+    const ECLIPSE_LEN = 4 * 60000; // a minute and a half partial, a minute total, then partial again
+    const FLYERS = [3 * 60000, 8 * 60000]; // a bird or a few going over, every so often
+    const waitFor = mean => -Math.log(1 - Math.random()) * mean; // the next of something that comes at random
     let critters = [];
+    let shown = 0;
+    let shownAt = 0;
     let nextCritter = 0;
     let nextFlyer = 0;
+    let nextEclipse = 0;
+    let eclipse = null; // { from } (shown time)
+    let pondSun = null; // where the sun's (or the moon's) in the pond: [x, y, up]
     let soundOn = Boolean(sound);
     // The season: 'auto' (from the date) or one picked on the dial in the map's corner.
     let seasonPick = SEASONS.includes(seasonInit) ? seasonInit : 'auto';
@@ -1632,10 +1692,11 @@
     }
     function hourNow() {
       if (typeof window.__journeyHour === 'number') return window.__journeyHour;
-      if (timePick.mode === 'manual') return timePick.hour;
-      const sun = timePick.mode === 'auto' ? sunToday() : null;
-      return sun ? skyHour(clockHour(), sun) : clockHour();
+      return skyOf(timePick.mode === 'manual' ? timePick.hour : clockHour());
     }
+    // A time by the clock as the map's sky has it: the day where you are (Auto, and a time picked by
+    // hand), or the standard one wherever you are (Standard).
+    const skyOf = clock => { const sun = timePick.mode === 'standard' ? null : sunToday(); return sun ? skyHour(clock, sun) : clock; };
     let waitingIds = null; // who's at the gate: someone new there rings the bell
     function setSound(on, user) {
       soundOn = Boolean(on);
@@ -2120,9 +2181,12 @@
         const y = Math.round(c.cy + Math.sin(a) * c.ry * r);
         if (!clear(x, y) || world.kind[y * world.aw + x] !== GROUND.MEADOW) continue;
         if ([...walkers.values()].some(w => Math.abs(w.x - x) < 16 && Math.abs(w.y - y) < 12) || (Math.abs(dog.x - x) < 16 && Math.abs(dog.y - y) < 10)) continue;
+        // and nothing in the way (the tent, the sign, the board) on its straight walk in from the
+        // woods at that side (the woods themselves it comes out of, faint).
         const s = x < c.cx ? -1 : 1;
+        const solid = (xx, yy) => world.blocked[yy * world.aw + xx];
         let ok = true;
-        for (let xx = x; ok && inClearing(xx, y); xx += 2 * s) if (!clear(xx, y)) ok = false;
+        for (let xx = x; ok && inClearing(xx, y); xx += s) if (solid(xx, y) || solid(xx, y - 3) || solid(xx, y - 6)) ok = false;
         if (ok) return [x, y];
       }
       return null;
@@ -2130,8 +2194,11 @@
     // A deer or a rabbit: out of the woods at the clearing's side to a spot in it, a while there,
     // and back.
     function comeOut(kind, now) {
-      const c = world.clearings[Math.floor(Math.random() * world.clearings.length)];
-      const spot = c && meadowSpot(c);
+      // At one of the camps, any with a bit of open meadow by the woods.
+      const order = world.clearings.map(c => [Math.random(), c]).sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+      let c = null;
+      let spot = null;
+      for (const cl of order) { spot = meadowSpot(cl); if (spot) { c = cl; break; } }
       if (!spot) return;
       const side = spot[0] < c.cx ? -1 : 1;
       const back = [Math.max(2, Math.min(world.aw - 2, c.cx + side * (c.rx + 18))), spot[1]];
@@ -2168,23 +2235,41 @@
       }
       if (!night && !geese) play('chirp', 0.8);
     }
+    // What comes out, by the light: a deer or a rabbit at any hour of the day (deer more at dawn and
+    // dusk), the owl and falling stars at night, a deer now and then by lantern light.
+    function sightingFor(sky, hour) {
+      const r = Math.random();
+      if (sky.lamps > 0.6) return r < 0.45 ? 'owl' : r < 0.75 ? 'star' : 'deer';
+      const dusk = (hour >= 5 && hour < 8) || (hour >= 18 && hour < 20.5);
+      return r < (dusk ? 0.65 : 0.5) ? 'deer' : 'rabbit';
+    }
+    function comeBy(kind, now) {
+      if (kind === 'owl') spawnOwl(now);
+      else if (kind === 'star') spawnStar(now);
+      else if (kind === 'deer' || kind === 'rabbit') comeOut(kind, now);
+    }
     function stepCritters(now, dt) {
-      if (!nextCritter) { nextCritter = now + 25000; nextFlyer = now + 12000; }
+      shown += shownAt ? Math.min(400, now - shownAt) : 0; // a long gap is the map off screen
+      shownAt = now;
+      if (!nextCritter) { nextCritter = waitFor(SIGHTING_MS); nextFlyer = FLYERS[0] + Math.random() * (FLYERS[1] - FLYERS[0]); nextEclipse = waitFor(ECLIPSE_MS); }
       const hour = hourNow();
       const sky = daylight(hour);
-      if (now > nextCritter) {
-        nextCritter = now + 50000 + Math.random() * 25000;
-        if (!critters.some(c => c.kind !== 'flyer')) {
-          const roll = Math.random();
-          const night = sky.lamps > 0.6;
-          const dusk = (hour >= 5 && hour < 8) || (hour >= 18 && hour < 20.5);
-          if (dusk && roll < 0.25) comeOut('deer', now);
-          else if (night && roll < 0.15) spawnOwl(now);
-          else if (night && roll > 0.88) spawnStar(now);
-          else if (!night && !dusk && roll < 0.1) comeOut('rabbit', now);
-        }
+      // One by hand, to see it: window.__journeyRare = 'deer' (or 'rabbit', 'owl', 'star', 'eclipse').
+      const asked = window.__journeyRare;
+      if (asked) window.__journeyRare = null;
+      // An eclipse only with the sun well up; one due at night is let go.
+      const sunUp = sunAt(hour).vis > 0.6;
+      if (asked === 'eclipse' || (shown > nextEclipse && !eclipse)) {
+        if (!asked) nextEclipse = shown + waitFor(ECLIPSE_MS);
+        if (sunUp) eclipse = { from: shown };
       }
-      if (now > nextFlyer) { nextFlyer = now + 50000 + Math.random() * 70000; spawnFlyers(now, sky); }
+      if (eclipse && (shown - eclipse.from > ECLIPSE_LEN || sunAt(hour).vis < 0.3)) eclipse = null;
+      if (asked && asked !== 'eclipse') comeBy(asked, now);
+      else if (shown > nextCritter) {
+        nextCritter = shown + waitFor(SIGHTING_MS);
+        if (!critters.some(c => c.kind !== 'flyer')) comeBy(sightingFor(sky, hour), now);
+      }
+      if (shown > nextFlyer) { nextFlyer = shown + FLYERS[0] + Math.random() * (FLYERS[1] - FLYERS[0]); spawnFlyers(now, sky); }
       critters = critters.filter(c => live1(c, now, dt));
     }
     // One critter's moment: false once it's gone.
@@ -2232,7 +2317,7 @@
         if (c.legs.length || c.hop) return true;
       }
       // Arrived: a while there (grazing, or sitting still), then back the way it came; back, gone.
-      if (c.state === 'in') { Object.assign(c, { state: 'stay', since: now, until: now + (c.kind === 'deer' ? 9000 + Math.random() * 6000 : 5000 + Math.random() * 5000) }); return true; }
+      if (c.state === 'in') { Object.assign(c, { state: 'stay', since: now, until: now + (c.kind === 'deer' ? 30000 + Math.random() * 30000 : 20000 + Math.random() * 20000) }); return true; }
       if (c.state === 'stay') {
         if (now > c.until) Object.assign(c, { state: 'out', legs: [c.back], speed: c.kind === 'deer' ? 12 : 0 });
         return true;
@@ -2411,13 +2496,17 @@
     // --- letters at a camp's sign: what sessions suggest for the trail's notes ---
     const campOf = key => camps.find(x => x.key === key);
     const lettersOf = key => { const c = campOf(key); return (c?.letters?.length || 0) + (c?.condense ? 1 : 0); };
-    const lettersBox = cl => [cl.sign.x + cl.sign.w - 12, cl.sign.y + cl.sign.h - 1, 12, 9];
+    // Where they hang: under the sign's right end, or (a sign at the map's foot) pinned on top of it.
+    const lettersXY = cl => {
+      const below = cl.sign.y + cl.sign.h + 1;
+      return [cl.sign.x + cl.sign.w - 9, below + 7 <= world.ah - 2 ? below : cl.sign.y - 4];
+    };
+    const lettersBox = cl => { const [x, y] = lettersXY(cl); return [x - 3, y - 2, 12, 9]; };
     function drawLetters(now) {
       for (const cl of world.clearings) {
         const n = lettersOf(cl.key);
         if (!n) continue;
-        const x = cl.sign.x + cl.sign.w - 9;
-        const y = cl.sign.y + cl.sign.h + 1;
+        const [x, y] = lettersXY(cl);
         const envelope = (ex, ey, lift) => {
           R(ex - 1, ey - 1, 9, 7, '#2b2119');
           R(ex, ey, 7, 5, '#f4ecd8');
@@ -2626,12 +2715,18 @@
       g.drawImage(world.canvas, 0, 0);
       const t = Math.floor(now / 125); // the art's own frames: 8 a second
       const hour = hourNow();
-      const sky = daylight(hour);
+      const ecl = eclipseNow();
+      const sky = ecl ? eclipsed(daylight(hour), ecl) : daylight(hour);
       sunNow = sunAt(hour);
+      if (ecl) sunNow = { ...sunNow, vis: sunNow.vis * (1 - ecl.dark) }; // the shadows go soft
       grass(now);
       g.drawImage(shadowsAt(sunNow), 0, 0);
       woods(now);
       live(t, now);
+      if (hoverSign) {
+        const c = world.clearings.find(cl => cl.key === hoverSign);
+        if (c) { R(c.sign.x + 1, c.sign.y + 1, c.sign.w - 2, c.sign.h - 2, 'rgba(255,236,190,0.16)'); R(c.sign.x, c.sign.y, c.sign.w, 1, 'rgba(255,240,205,0.5)'); }
+      }
       drawLetters(now);
       if (hoverCamp) {
         const c = world.clearings.find(cl => cl.key === hoverCamp);
@@ -2673,8 +2768,74 @@
       mist(now, hour);
       clouds(now, sky);
       light(now, sky);
+      if (ecl) drawEclipse(ecl, now);
       seasonDial(now);
       timeDial(hour);
+    }
+
+    // --- an eclipse of the sun, once in a long while: the moon crosses it in the pond, the light
+    // goes amber and dim, shadows go soft, and at totality the lanterns come on ---
+    // How far along: off, the moon's place across the sun (1 to -1, right to left, 0 dead on it);
+    // cover, how much of the sun it hides; amber and dark, how much the light has changed.
+    function eclipseNow() {
+      if (!eclipse) return null;
+      const p = Math.min(1, (shown - eclipse.from) / ECLIPSE_LEN);
+      const off = Math.sign(1 - 2 * p) * Math.max(0, Math.abs(1 - 2 * p) - 0.25) / 0.75;
+      const cover = 1 - Math.abs(off);
+      return { off, cover, total: cover > 0.999, amber: cover ** 2, dark: cover ** 4 };
+    }
+    // The day's light, gone amber: warm while it's partial, deep and dim at totality.
+    function eclipsed(sky, e) {
+      const amber = [248, 196, 112].map((v, j) => v + ([222, 132, 46][j] - v) * e.dark);
+      return {
+        tint: sky.tint.map((v, j) => Math.round(v + (amber[j] - v) * e.amber)),
+        alpha: sky.alpha + (0.6 - sky.alpha) * e.amber,
+        lamps: Math.max(sky.lamps, 0.75 * e.dark),
+        glow: 0.3 * e.amber, // an orange wash over it all, so the greens go amber, not olive
+      };
+    }
+    // The sun in the pond: a crescent with the moon's dark disc biting into it, then a black disc
+    // ringed with light, the water wobbling it a little.
+    function drawEclipse(e, now) {
+      if (!pondSun?.[2]) return;
+      const [x, y] = pondSun;
+      const r = 4;
+      const mx = e.off * (2 * r + 1);
+      const glow = (rad, a, [cr, cg, cb]) => {
+        const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+        grd.addColorStop(0, `rgba(${cr},${cg},${cb},${a.toFixed(3)})`);
+        grd.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+        g.fillStyle = grd;
+        g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+      };
+      g.globalCompositeOperation = 'lighter';
+      glow(14, e.total ? 0.3 + 0.05 * Math.sin(now / 500) : 0.35 * (1 - e.cover) + 0.08, [255, 214, 150]);
+      g.globalCompositeOperation = 'source-over';
+      const inR = (i, j, rad) => i * i + j * j <= rad * rad + rad * 0.6;
+      // The water ripples it a little: a row slips a pixel now and then.
+      const slip = j => (Math.floor(now / 700) + j * 5) % 11 === 0 ? (j % 2 ? 1 : -1) : 0;
+      for (let j = -r - 2; j <= r + 2; j += 1) {
+        const dx = slip(j);
+        for (let i = -r - 2; i <= r + 2; i += 1) {
+          let col = null;
+          if (inR(i, j, r)) col = inR(i - mx, j, r) ? '#15131c' : '#fff4cf';
+          else if (e.total && inR(i, j, r + 1)) col = '#fff0c2'; // the ring of light round the moon
+          else if (e.total && inR(i, j, r + 2)) col = `rgba(255,232,176,${(0.35 + 0.1 * Math.sin(now / 400 + i + j)).toFixed(2)})`;
+          if (col) R(x + i + dx, y + j, 1, 1, col);
+        }
+      }
+      if (e.total) {
+        // the corona's streamers, shimmering
+        const f = Math.floor(now / 260);
+        for (const [dx, dy, n] of [[1, 0, 3], [-1, 0, 3], [0, -1, 2], [0, 1, 2], [1, -1, 2], [-1, 1, 2], [1, 1, 1], [-1, -1, 1]]) {
+          for (let k = 0; k < n; k += 1) {
+            if ((f + k + dx * 2 + dy * 3) % 5 === 0) continue;
+            const d = r + 3 + k;
+            const diag = dx && dy ? 0.72 : 1;
+            R(x + Math.round(dx * d * diag), y + Math.round(dy * d * diag), 1, 1, `rgba(255,236,190,${(0.55 - k * 0.15).toFixed(2)})`);
+          }
+        }
+      }
     }
 
     // --- the hour on the map: shadows that swing round with the sun, clouds that come and go
@@ -2754,12 +2915,28 @@
     const fmtHour = h => { const m = Math.round(h * 60) % 1440; return new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
     // What the setting means, in a line.
     function timeNote() {
-      if (timePick.mode === 'manual') return 'Stays at this time. Auto or Standard lets it move again.';
+      if (timePick.mode === 'manual') return `Stays at this time${place && sunToday() && !sunToday().polar ? `, lit as it is then in ${place.city}` : ''}. Auto or Standard lets it move again.`;
       if (timePick.mode === 'standard') return `Sunrise ${fmtHour(SUNRISE)}, sunset ${fmtHour(SUNSET)}, wherever you are.`;
       const sun = sunToday();
       if (!sun) return 'Couldn’t tell where you are, so it keeps the standard times.';
       if (sun.polar) return `The sun doesn’t ${sun.polar === 'day' ? 'set' : 'rise'} in ${place.city} today.`;
       return `Sunrise ${fmtHour(sun.rise)}, sunset ${fmtHour(sun.set)} in ${place.city}, by your time zone.`;
+    }
+    // The slider's track: the day by the clock, night, dawn, day, dusk, night, as long as each is
+    // today where you are (Standard: 6:30 to 19:30). Colours of the sky at each sky hour.
+    const BAR = [[0, '#2a3462'], [4.8, '#2a3462'], [5.76, '#6f5a95'], [6.48, '#d98f7f'], [7.92, '#f6d9b8'], [12.96, '#cfe8f5'],
+      [16.32, '#ffe2b8'], [18.48, '#f09454'], [19.44, '#b85f86'], [20.4, '#6f5a95'], [21.84, '#2a3462'], [24, '#2a3462']];
+    function dayBar() {
+      const stops = [];
+      for (let m = 0; m <= 1440; m += 20) {
+        const h = ((skyOf(m / 60) % 24) + 24) % 24;
+        let i = 0;
+        while (i < BAR.length - 2 && BAR[i + 1][0] <= h) i += 1;
+        const f = (h - BAR[i][0]) / (BAR[i + 1][0] - BAR[i][0]);
+        const A = rgb(BAR[i][1]); const B = rgb(BAR[i + 1][1]);
+        stops.push(`rgb(${A.map((v, j) => Math.round(v + (B[j] - v) * f)).join(',')}) ${((m / 1440) * 100).toFixed(2)}%`);
+      }
+      return `linear-gradient(90deg, ${stops.join(', ')})`;
     }
     function timeCard() {
       const what = { auto: 'Auto', standard: 'Standard', manual: `Manual, at ${fmtHour(timePick.hour)}` }[timePick.mode];
@@ -2779,7 +2956,7 @@
         box.append(el('b', null, 'Time of day'));
         const seg = el('div', 'journey-seg');
         const btns = [['auto', 'Auto'], ['standard', 'Standard'], ['manual', 'Manual']].map(([m, label]) => {
-          const b = button(label, '', () => setTime({ mode: m, hour: m === 'manual' ? hourNow() : timePick.hour }, true));
+          const b = button(label, '', () => setTime({ mode: m, hour: m === 'manual' && timePick.mode !== 'manual' ? clockHour() : timePick.hour }, true));
           b.dataset.mode = m;
           seg.append(b);
           return b;
@@ -2801,6 +2978,7 @@
           if (document.activeElement !== range) range.value = String(Math.round(shown * 60));
           clock.textContent = timePick.mode === 'manual' ? fmtHour(shown) : `Now ${fmtHour(shown)}`;
           note.textContent = timeNote();
+          range.style.setProperty('--day', dayBar());
         };
         asking.refresh();
       }, { time: true });
@@ -2875,9 +3053,12 @@
       const arc = upNow ? (hour - SUNRISE) / (SUNSET - SUNRISE) : (((hour - SUNSET) % 24) + 24) % 24 / (24 - (SUNSET - SUNRISE));
       const gx0 = Math.round(px + Math.cos(Math.PI * arc) * (prx - 6));
       const gy0 = Math.round(py - pry * 0.25 - Math.sin(Math.PI * arc) * (pry * 0.35));
+      pondSun = [gx0, gy0, upNow];
       const glint = upNow ? '#fff6d6' : 'rgba(225,235,255,0.85)';
-      R(gx0 - 1, gy0, 3, 1, glint);
-      if ((Math.floor(now / 400) % 3) !== 1) { R(gx0, gy0 - 1, 1, 3, glint); if (upNow) R(gx0 - 2, gy0, 5, 1, 'rgba(255,246,214,0.45)'); }
+      if (!(eclipse && upNow)) { // (an eclipsed sun is drawn over the light, drawEclipse)
+        R(gx0 - 1, gy0, 3, 1, glint);
+        if ((Math.floor(now / 400) % 3) !== 1) { R(gx0, gy0 - 1, 1, 3, glint); if (upNow) R(gx0 - 2, gy0, 5, 1, 'rgba(255,246,214,0.45)'); }
+      }
       for (let i = 0; i < 6; i += 1) {
         const x = px - prx + 4 + ((now / 110 + i * 13) % (2 * prx - 8));
         const y = py - pry + 4 + Math.round((i * (2 * pry - 8)) / 5);
@@ -2939,6 +3120,13 @@
         g.globalCompositeOperation = 'multiply';
         g.globalAlpha = sky.alpha;
         g.fillStyle = `rgb(${sky.tint.join(',')})`;
+        g.fillRect(0, 0, world.aw, world.ah);
+        g.globalAlpha = 1;
+      }
+      if (sky.glow) {
+        g.globalCompositeOperation = 'overlay';
+        g.globalAlpha = sky.glow;
+        g.fillStyle = '#ff9a2e';
         g.fillRect(0, 0, world.aw, world.ah);
         g.globalAlpha = 1;
       }
@@ -3371,7 +3559,7 @@
       for (const c of world.clearings) {
         const size = Math.max(10, Math.min(14, Math.floor(c.sign.h * css * 0.66)));
         ctx.font = `600 ${size}px ${MAP_FONT}`;
-        ctx.fillStyle = '#f6e7c8';
+        ctx.fillStyle = c.key === hoverSign ? '#fffaf0' : '#f6e7c8';
         ctx.fillText(fit(c.title, c.sign.w * css - 8), (c.sign.x + c.sign.w / 2) * css, (c.sign.y + c.sign.h / 2) * css + 0.5);
       }
       const cur = [...walkers.values()].find(w => w.p?.current && w.box && !w.unplaced && !w.leaving);
@@ -3529,6 +3717,7 @@
 
     // --- pointer: who's under it, a card about them, a click opens them ---
     const tentBox = c => [c.tent.x - 2, c.tent.y - 4, c.tent.w + 4, c.tent.h + 6];
+    const signBox = c => [c.sign.x - 1, c.sign.y - 1, c.sign.w + 2, c.sign.h + 6];
     function at(e) {
       if (!geo) return null;
       const r = canvas.getBoundingClientRect();
@@ -3570,6 +3759,17 @@
           const status = [k ? `${k} suggestion${k === 1 ? '' : 's'} for the trail’s notes` : '', camp?.condense ? 'Shorter notes to look at' : ''].filter(Boolean).join(' · ');
           return { kind: 'letters', id: `letters:${cl.key}`, c: cl, title: k === 1 && !camp?.condense ? 'A letter' : 'Letters', status, dot: 'none', hint: 'Click to read.' };
         }
+        // A camp's sign (and its posts) opens its trail: the notes, the folder, the rest.
+        const signed = world.clearings.find(cl => inside(signBox(cl)));
+        if (signed) {
+          const base = signed.key === 'camp';
+          const n = people.filter(q => homeOf(q) === signed.key).length;
+          return {
+            kind: 'sign', id: `sign:${signed.key}`, key: signed.key, title: signed.title, dot: 'none',
+            status: base ? 'Sessions and to-dos on no trail' : n ? `${n} out on this trail` : 'Nobody out on this trail',
+            hint: base ? 'Click for the Overview.' : 'Click to open the trail: its notes, folder and settings. Right-click for more.',
+          };
+        }
       }
       // A note on a board opens its to-do (and can be taken down and carried); the pile, its
       // trail; the board itself pins up a new one.
@@ -3609,6 +3809,8 @@
         : inside([hx + hub.areas[k][0], hy + hub.areas[k][1], hub.areas[k][2], hub.areas[k][3]])));
       if (!spot) return null;
       const poke = spot === 'fire' ? 'Click to poke it.' : spot === 'pond' ? 'Click to skip a stone.' : null;
+      const ecl = spot === 'pond' && eclipseNow();
+      if (ecl) return { kind: 'place', id: `place:eclipse:${ecl.total}`, spot, title: 'An eclipse of the sun', status: ecl.total ? 'Total, for a minute. Rare: enjoy it.' : 'The moon going over the sun. Rare: enjoy it.', dot: 'none', hint: poke, poke: true };
       return { kind: 'place', id: `place:${spot}`, spot, title: PLACE[spot][0], status: PLACE[spot][1], dot: PLACE[spot][2], hint: poke, poke: Boolean(poke) };
     }
     // The strip has those at work, wanderers included, but not the bags.
@@ -3641,6 +3843,7 @@
       hoverPerson = Boolean(p) && (!p.kind || p.kind === 'run');
       canvas.style.cursor = p && (p.kind !== 'place' || p.poke) && !(p.kind === 'board' && !p.hint) ? 'pointer' : '';
       hoverCamp = p?.kind === 'camp' ? p.key : null;
+      hoverSign = p?.kind === 'sign' ? p.key : null;
       // The strip is too narrow for a card: it gets the system's tooltip instead.
       if (mode === 'strip') { canvas.title = p ? `${p.title || (p.kind === 'run' ? 'Background run' : 'Untitled session')} · ${p.status}${p.preview ? `\n${p.preview}` : ''}` : ''; return; }
       if (!p) { hideTip(); return; }
@@ -3832,6 +4035,7 @@
       held = { t: note.todo, ax, ay, target: null };
       flying = null;
       hoverCamp = null;
+      hoverSign = null;
       hideTip();
       closeAsk();
       canvas.style.cursor = 'grabbing';
@@ -3916,6 +4120,7 @@
       drag = { w, from: { x: w.x, y: w.y, sit: w.sit }, dx: w.x - ax, dy: w.y - ay, target: null };
       Object.assign(w, { held: true, sit: false, chat: null });
       hoverCamp = null;
+      hoverSign = null;
       hideTip();
       canvas.style.cursor = 'grabbing';
       try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer's gone already */ }
@@ -4050,7 +4255,7 @@
     });
     canvas.addEventListener('pointercancel', () => { press = null; if (drag) putBack(); if (held) putNoteBack(); });
     canvas.addEventListener('lostpointercapture', () => { if (drag) putBack(); if (held) putNoteBack(); });
-    canvas.addEventListener('mouseleave', () => { dialHover = false; timeHover = false; if (drag || held) return; hideTip(); hoverCamp = null; });
+    canvas.addEventListener('mouseleave', () => { dialHover = false; timeHover = false; if (drag || held) return; hideTip(); hoverCamp = null; hoverSign = null; });
     canvas.addEventListener('click', e => {
       if (dropped) { dropped = false; return; }
       const p = at(e);
@@ -4064,6 +4269,7 @@
       if (!p) return;
       hideTip();
       hoverCamp = null;
+      hoverSign = null;
       const now = performance.now();
       if (p.kind === 'season') { turnDial(); hoverAt(e); }
       else if (p.kind === 'time') { if (asking?.time) closeAsk(); else askTime(); }
@@ -4075,10 +4281,23 @@
       else if (p.kind === 'camp') onCamp(p.key === 'camp' ? null : p.key);
       else if (p.kind === 'todo') onTodo(p.todo.id);
       else if (p.kind === 'more') onTrail(p.key === 'camp' ? null : p.key);
+      else if (p.kind === 'sign') { play('click'); onTrail(p.key === 'camp' ? null : p.key); }
       else if (p.kind === 'board') { if (p.hint) askNewTodo(p.c); }
       else if (p.kind === 'run' && p.approval && mode === 'map') askRun(p);
       else if (!p.kind && mode === 'map' && talkable(p)) askSession(p);
       else onOpen(p.id, p.kind || 'session');
+    });
+
+    // Right-click on a camp (its sign, tent, board or letters): its trail's menu.
+    canvas.addEventListener('contextmenu', e => {
+      if (mode !== 'map' || drag || held) return;
+      const p = at(e);
+      const key = !p ? null : p.kind === 'letters' ? p.c.key : ['sign', 'camp', 'board', 'more'].includes(p.kind) ? p.key : null;
+      if (!key || key === 'camp') return;
+      e.preventDefault();
+      e.stopPropagation();
+      hideTip();
+      onTrailMenu(e, key);
     });
 
     const observer = new ResizeObserver(() => { dirty = true; if (timer) safely(() => draw(performance.now())); });

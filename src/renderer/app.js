@@ -1989,13 +1989,16 @@ document.addEventListener('contextmenu', e => {
   showMenu(e, items);
 });
 
-function trailMenu(e, id) {
+// open: with a way to the trail's own page, for where a click doesn't already go there (the map).
+function trailMenu(e, id, { open = false } = {}) {
   const tr = trail(id);
   if (!tr) return;
   const work = trailWork(tr);
   showMenu(e, [
+    ...(open ? [[`${ICON.trail}Open the trail`, () => navigate({ type: 'trail', id })]] : []),
     ...(work ? [[`${workIcon(work)}${esc(workLabel(work))}`, () => navigate(work)]] : []),
     [`${ICON.play}New session`, () => startModal([], { trailId: id })],
+    [`${ICON.handoff}Hand off…`, () => handoffModal([], { trailId: id })],
     [tr.status === 'archived' ? `${ICON.resume}Unarchive` : `${ICON.archive}Archive`, () => api.invoke('trail:update', id, { status: tr.status === 'archived' ? 'active' : 'archived' })],
   ]);
 }
@@ -3149,6 +3152,7 @@ function renderDock() {
   $('#dock-journey').hidden = tab !== 'journey';
   $('#dock-trail').hidden = tab !== 'trail';
   const open = (id, kind) => navigate({ type: kind === 'run' ? 'run' : 'session', id });
+  // A click on a camp's sign opens its trail; a right-click on the camp, the trail's menu.
   // A click on a camp's tent: a new session on its trail (the base camp's: on none). A walker
   // dropped on another trail's camp moves its session there; on any tent, ends it.
   // A note on a board opens its to-do; dropped on a tent, a session for it is filled in; on
@@ -3159,6 +3163,7 @@ function renderDock() {
       onTodo: id => navigate({ type: 'todo', id }), onStartTodo: (id, trailId) => startModal([id], { trailId }),
       onHandTodo: journeyHandTodo, onMoveTodo: journeyMoveTodo, onAddTodo: journeyAddTodo,
       onTrail: trailId => navigate(trailId ? { type: 'trail', id: trailId } : { type: 'home' }), onAnswer: journeyAnswer,
+      onTrailMenu: (e, trailId) => { closeMenu(); trailMenu(e, trailId, { open: true }); },
       onDoneTodo: journeyDoneTodo, onUndoTodo: journeyUndoTodo, onSendTodo: id => handoffModal([id]),
       onReply: journeyReply, onLastReply: id => api.invoke('session:lastReply', id), onLetter: journeyLetter,
       onSound: on => journeySetting({ sound: on }), onPostcard: journeyPostcard,

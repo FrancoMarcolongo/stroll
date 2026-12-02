@@ -2,6 +2,11 @@
 
 Stroll shows the new sections here once, after an update. **Settings › Updates › What's new** shows them all again.
 
+## 0.22.0 — 2026-12-02
+
+### Map changes
+- Click a camp's sign to open its trail (right-click the camp for more), the time slider shows how long today's day and night really are, letters no longer get cut off at the bottom camps, the rock looks like a rock, and the animals are rarer but come out by day too. Something rarer still comes by once in a long while.
+
 ## 0.21.0 — 2026-11-30
 
 ### Notice boards
