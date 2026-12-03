@@ -45,11 +45,16 @@ test('unseenSections: newer than last seen, up to the version running', () => {
   assert.deepEqual(unseenSections(s, null, '0.3.0').map(x => x.version), ['0.3.0']);
 });
 
-test('the real CHANGELOG.md has a section for the version in package.json, on top', () => {
+test('a version with nothing under its heading (a release without notes) has nothing to show', () => {
+  assert.deepEqual(parseChangelog('## 0.2.0 — 2026-01-02\n\n## 0.1.0 — 2026-01-01\n- First').map(s => s.version), ['0.1.0']);
+});
+
+test('the real CHANGELOG.md has a heading for the version in package.json, on top', () => {
   const root = path.join(__dirname, '..');
   const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const sections = parseChangelog(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'));
-  assert.equal(sections[0].version, version);
+  // (a heading with nothing under it is a release without notes: What's new skips it)
+  const first = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').match(/^## +v?(\d+\.\d+\.\d+)/m);
+  assert.equal(first?.[1], version);
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   assert.equal(lock.version, version);
   assert.equal(lock.packages[''].version, version);

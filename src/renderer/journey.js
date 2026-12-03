@@ -19,8 +19,8 @@
 // while sessions have lines to suggest for its notes. Your dog naps by the base camp's tent and
 // goes to sit with whoever needs you; a click on it takes you to them. Rain hangs over a camp
 // whose run went wrong until you've looked. The seasons follow the date (or the dial in the
-// corner). Once in a long while something comes by, rare enough to forget it can: a deer or a
-// rabbit by day, an owl or a falling star by night; birds fly over every few minutes. Rarer
+// corner). Once in a long while something comes by the hub, rare enough to forget it can: a deer
+// or a rabbit by day, an owl or a falling star by night; birds fly over every few minutes. Rarer
 // still, an eclipse of the sun turns the light amber, with the moon crossing the sun in the pond.
 // The light follows the time of day: the sun where you are (Auto: sunrise and sunset from the time
 // zone's place), the map's own day by the clock (Standard), or a time you pick (Manual), on the
@@ -2167,48 +2167,53 @@
       return { kind: 'dog', id: 'dog', title: 'Your dog', status, dot: n ? (n.rank === 0 ? 'waiting' : 'idle') : 'none', hint: n ? 'Click to go to them.' : 'Click to wake it up.' };
     }
 
-    // --- now and then: a deer at dawn or dusk, an owl at night, a rabbit by day, a shooting star
-    // in the pond; and a bird flying over (geese in autumn, a bat at night) ---
-    // A spot in the clearing's meadow it can walk straight to from the woods at its side, nothing
-    // in the clearing (the tent, the log, the board…) in its way or behind it.
-    function meadowSpot(c) {
+    // --- now and then, in the hub where you'll see it: a deer or a rabbit by day, an owl or a
+    // falling star in the pond by night; and a bird flying over (geese in autumn, a bat at night) ---
+    // A spot on the hub's grass for a deer or a rabbit: clear of the stations, the pond, the spots
+    // people go to and anyone about, with a straight way in from the woods at the nearer side that
+    // goes round nothing. { spot, back } (back: in the woods, where it comes from and goes again).
+    function hubSpot() {
+      const { hx, hy, hh, hub } = world;
+      const boxes = [...Object.values(hub.areas), ...hub.solid].map(([x, y, w, h]) => [hx + x - 3, hy + y - 3, w + 6, h + 6]);
+      const [px, py, prx, pry] = world.pond;
+      const taken = (x, y) => boxes.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)
+        || ((x - px) / (prx + 6)) ** 2 + ((y - py) / (pry + 6)) ** 2 <= 1;
+      const spots = Object.values(hub.places).flat().map(([x, y]) => [hx + x, hy + y]);
       const clear = (x, y) => free(x, y) && free(x, y - 6) && free(x - 7, y) && free(x + 7, y) && free(x - 7, y - 6) && free(x + 7, y - 6);
-      const inClearing = (x, y) => ((x - c.cx) / c.rx) ** 2 + ((y - c.cy) / c.ry) ** 2 <= 1;
-      for (let i = 0; i < 40; i += 1) {
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.45 + Math.random() * 0.4;
-        const x = Math.round(c.cx + Math.cos(a) * c.rx * r);
-        const y = Math.round(c.cy + Math.sin(a) * c.ry * r);
-        if (!clear(x, y) || world.kind[y * world.aw + x] !== GROUND.MEADOW) continue;
+      for (let i = 0; i < 150; i += 1) {
+        const x = Math.round(hx - 30 + Math.random() * (HUB_W + 60));
+        const y = Math.round(hy + 14 + Math.random() * (hh - 28));
+        if (!clear(x, y) || world.kind[y * world.aw + x] !== GROUND.MEADOW || [-8, 0, 8].some(d => taken(x + d, y) || taken(x + d, y - 7))) continue;
+        if (spots.some(([sx, sy]) => Math.abs(sx - x) < 12 && Math.abs(sy - y) < 10)) continue;
         if ([...walkers.values()].some(w => Math.abs(w.x - x) < 16 && Math.abs(w.y - y) < 12) || (Math.abs(dog.x - x) < 16 && Math.abs(dog.y - y) < 10)) continue;
-        // and nothing in the way (the tent, the sign, the board) on its straight walk in from the
-        // woods at that side (the woods themselves it comes out of, faint).
-        const s = x < c.cx ? -1 : 1;
-        const solid = (xx, yy) => world.blocked[yy * world.aw + xx];
-        let ok = true;
-        for (let xx = x; ok && inClearing(xx, y); xx += s) if (solid(xx, y) || solid(xx, y - 3) || solid(xx, y - 6)) ok = false;
-        if (ok) return [x, y];
+        const s = x < hx + HUB_W / 2 ? -1 : 1;
+        let edge = null;
+        for (let xx = x; Math.abs(xx - x) < 160 && xx > 2 && xx < world.aw - 2; xx += s) {
+          const k = world.kind[y * world.aw + xx];
+          if (k === GROUND.FOREST) { edge = xx; break; }
+          if (k === GROUND.WATER || taken(xx, y) || taken(xx, y - 6) || [0, 3, 6].some(d => world.blocked[(y - d) * world.aw + xx])) break;
+        }
+        if (edge != null) return { spot: [x, y], back: [Math.max(2, Math.min(world.aw - 2, edge + s * 16)), y] };
       }
       return null;
     }
-    // A deer or a rabbit: out of the woods at the clearing's side to a spot in it, a while there,
+    // A deer or a rabbit: out of the woods at the hub's side to a spot on its grass, a while there,
     // and back.
     function comeOut(kind, now) {
-      // At one of the camps, any with a bit of open meadow by the woods.
-      const order = world.clearings.map(c => [Math.random(), c]).sort((a, b) => a[0] - b[0]).map(([, c]) => c);
-      let c = null;
-      let spot = null;
-      for (const cl of order) { spot = meadowSpot(cl); if (spot) { c = cl; break; } }
-      if (!spot) return;
-      const side = spot[0] < c.cx ? -1 : 1;
-      const back = [Math.max(2, Math.min(world.aw - 2, c.cx + side * (c.rx + 18))), spot[1]];
-      critters.push({ kind, x: back[0], y: back[1], legs: [spot], back, speed: kind === 'deer' ? 11 : 0, state: 'in', dir: side < 0 ? 'right' : 'left', since: now, rest: 0 });
+      const at = hubSpot();
+      if (!at) return false;
+      const { spot, back } = at;
+      critters.push({ kind, x: back[0], y: back[1], legs: [spot], back, speed: kind === 'deer' ? 11 : 0, state: 'in', dir: back[0] < spot[0] ? 'right' : 'left', since: now, rest: 0 });
+      return true;
     }
+    // On a tree at the hub's edge (or in it).
     function spawnOwl(now) {
-      const trees = world.flora.filter(f => f.type === 'tree' && f.y + f.oy > 6 && f.x > 8 && f.x < world.aw - 8);
-      if (!trees.length) return;
+      const { hx, hy, hh } = world;
+      const trees = world.flora.filter(f => f.type === 'tree' && f.y + f.oy > 6 && f.x > hx - 36 && f.x < hx + HUB_W + 36 && f.y > hy + 8 && f.y < hy + hh);
+      if (!trees.length) return false;
       const f = trees[Math.floor(Math.random() * trees.length)];
       critters.push({ kind: 'owl', x: f.x, y: f.y + f.oy + 5, state: 'perch', until: now + 120000 + Math.random() * 90000, since: now });
+      return true;
     }
     function spawnStar(now) {
       const [px, py, prx, pry] = world.pond;
@@ -2243,10 +2248,11 @@
       const dusk = (hour >= 5 && hour < 8) || (hour >= 18 && hour < 20.5);
       return r < (dusk ? 0.65 : 0.5) ? 'deer' : 'rabbit';
     }
+    // Whether it came: no room just now, and it tries again in a little while.
     function comeBy(kind, now) {
-      if (kind === 'owl') spawnOwl(now);
-      else if (kind === 'star') spawnStar(now);
-      else if (kind === 'deer' || kind === 'rabbit') comeOut(kind, now);
+      if (kind === 'owl') return spawnOwl(now);
+      if (kind === 'star') { spawnStar(now); return true; }
+      return comeOut(kind, now);
     }
     function stepCritters(now, dt) {
       shown += shownAt ? Math.min(400, now - shownAt) : 0; // a long gap is the map off screen
@@ -2267,7 +2273,7 @@
       if (asked && asked !== 'eclipse') comeBy(asked, now);
       else if (shown > nextCritter) {
         nextCritter = shown + waitFor(SIGHTING_MS);
-        if (!critters.some(c => c.kind !== 'flyer')) comeBy(sightingFor(sky, hour), now);
+        if (!critters.some(c => c.kind !== 'flyer') && !comeBy(sightingFor(sky, hour), now)) nextCritter = shown + 30000;
       }
       if (shown > nextFlyer) { nextFlyer = shown + FLYERS[0] + Math.random() * (FLYERS[1] - FLYERS[0]); spawnFlyers(now, sky); }
       critters = critters.filter(c => live1(c, now, dt));
@@ -2333,7 +2339,7 @@
     function critterCard(c) {
       const away = c.state === 'flee' || c.state === 'out';
       if (c.kind === 'owl') return { kind: 'critter', id: 'critter:owl', critter: c, title: 'An owl', status: c.state === 'perch' ? 'Up late, like you' : 'Off into the night', dot: 'none', hint: c.state === 'perch' ? 'Click to say hello.' : null };
-      if (c.kind === 'deer') return { kind: 'critter', id: 'critter:deer', critter: c, title: 'A deer', status: away ? 'Off into the woods' : c.state === 'stay' ? 'Grazing at the edge of the clearing' : 'Stepping out of the woods', dot: 'none', hint: away ? null : 'Shy. Click, and off it goes.' };
+      if (c.kind === 'deer') return { kind: 'critter', id: 'critter:deer', critter: c, title: 'A deer', status: away ? 'Off into the woods' : c.state === 'stay' ? 'Grazing' : 'Stepping out of the woods', dot: 'none', hint: away ? null : 'Shy. Click, and off it goes.' };
       return { kind: 'critter', id: 'critter:rabbit', critter: c, title: 'A rabbit', status: away ? 'Off it goes' : c.state === 'stay' ? 'Sitting very still' : 'Hopping by', dot: 'none', hint: away ? null : 'Click, and off it goes.' };
     }
     // On the ground with everyone: a deer, a rabbit, an owl on its tree.

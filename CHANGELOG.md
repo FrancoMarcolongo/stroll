@@ -2,6 +2,8 @@
 
 Stroll shows the new sections here once, after an update. **Settings › Updates › What's new** shows them all again.
 
+## 0.22.1 — 2026-12-03
+
 ## 0.22.0 — 2026-12-02
 
 ### Map changes
