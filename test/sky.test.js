@@ -12,7 +12,7 @@ const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => ctx), set: (t,
 global.window = global.window || { devicePixelRatio: 1 };
 global.document = global.document || { fonts: null, createElement: () => ({ getContext: () => ctx, width: 0, height: 0 }) };
 if (!window.Journey) vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'journey.js'), 'utf8'), { filename: 'journey.js' });
-const { sunTimes, skyHour, sunAt } = window.Journey;
+const { sunTimes, skyHour, sunAt, seasonOf } = window.Journey;
 
 const near = (got, want, minutes, what) => assert.ok(Math.abs(got - want) * 60 <= minutes, `${what}: ${got.toFixed(3)} h, wanted ${want.toFixed(3)} h`);
 const hm = (h, m) => h + m / 60;
@@ -79,4 +79,19 @@ test('a time zone’s place comes from the zone table', () => {
   assert.ok(Math.abs(ny.lat - 40.714) < 0.001 && Math.abs(ny.lon + 74.006) < 0.001);
   assert.equal(findZone(table, 'Europe/Madrid'), null);
   assert.equal(parseCoords('nonsense'), null);
+});
+
+test('seasons start at the solstices and equinoxes, the other way round in the south', () => {
+  const on = (m, d) => new Date(2026, m - 1, d, 12);
+  assert.equal(seasonOf(on(12, 3), true), 'spring'); // Buenos Aires, early December: still spring
+  assert.equal(seasonOf(on(12, 21), true), 'summer');
+  assert.equal(seasonOf(on(3, 19), true), 'summer');
+  assert.equal(seasonOf(on(3, 20), true), 'autumn');
+  assert.equal(seasonOf(on(6, 21), true), 'winter');
+  assert.equal(seasonOf(on(9, 22), true), 'spring');
+  assert.equal(seasonOf(on(1, 15), false), 'winter');
+  assert.equal(seasonOf(on(6, 20), false), 'spring');
+  assert.equal(seasonOf(on(6, 21), false), 'summer');
+  assert.equal(seasonOf(on(12, 20), false), 'autumn');
+  assert.equal(seasonOf(on(12, 21), false), 'winter');
 });

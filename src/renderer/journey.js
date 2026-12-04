@@ -386,18 +386,25 @@
   };
 
   // ---------- the seasons ----------
-  // From the date, on this side of the world: south of the equator (told by the time zone) the
-  // seasons go the other way round. Chromium names some zones the old way (America/Buenos_Aires,
+  // From the date, as the solstices and equinoxes have them (summer from about 21 December in the
+  // south, 21 June in the north), on this side of the world: south of the equator (told by the time
+  // zone) the seasons go the other way round. Chromium names some zones the old way (America/Buenos_Aires,
   // not America/Argentina/Buenos_Aires), so both are here. window.__journeySeason sets one by hand.
   const SOUTH = /^(America\/(Argentina\/|Buenos_Aires|Catamarca|Cordoba|Jujuy|Mendoza|Rosario|Santiago|Punta_Arenas|Montevideo|Sao_Paulo|Asuncion)|Australia\/|Pacific\/(Auckland|Chatham|Fiji|Noumea|Tongatapu|Easter)|Africa\/(Johannesburg|Maputo|Harare|Windhoek|Gaborone|Maseru|Mbabane|Lusaka|Blantyre)|Indian\/(Mauritius|Reunion|Antananarivo)|Antarctica\/|Atlantic\/Stanley)/;
   const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
   function seasonNow() {
     if (SEASONS.includes(window.__journeySeason)) return window.__journeySeason;
-    let m = new Date().getMonth();
     let tz = '';
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { /* no time zone: the north, then */ }
-    if (SOUTH.test(tz)) m = (m + 6) % 12;
-    return ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'][m];
+    return seasonOf(new Date(), SOUTH.test(tz));
+  }
+  // The north's season starts on [month (from 0), day]; the south's is the one opposite.
+  const SEASON_STARTS = [[2, 20, 'spring'], [5, 21, 'summer'], [8, 22, 'autumn'], [11, 21, 'winter']];
+  function seasonOf(date, south) {
+    const m = date.getMonth(); const d = date.getDate();
+    let north = 'winter';
+    for (const [sm, sd, name] of SEASON_STARTS) if (m > sm || (m === sm && d >= sd)) north = name;
+    return south ? { spring: 'autumn', summer: 'winter', autumn: 'spring', winter: 'summer' }[north] : north;
   }
 
   // ---------- sounds: made here, out of nothing, and off unless turned on ----------
@@ -4372,5 +4379,5 @@
 
   // plan and fits: where everything goes on a map of a given size; sunTimes, skyHour and sunAt: the
   // sky through the day. For the tests.
-  window.Journey = { create, looksOf, poseOf, plan, fits, sunTimes, skyHour, sunAt };
+  window.Journey = { create, looksOf, poseOf, plan, fits, sunTimes, skyHour, sunAt, seasonOf };
 }());

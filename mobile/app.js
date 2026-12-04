@@ -1,6 +1,6 @@
 // Stroll on a phone: a second view of the Stroll running on your computer. Nothing runs here.
 // It shows what needs you there and lets you answer: approve what a run asks for, read a
-// report, tick a to-do, start a workflow. The connection is link.js.
+// report or carry it on as a session, tick a to-do, start a workflow. The connection is link.js.
 (function () {
   const link = new self.StrollLink();
   const C = self.StrollChannel;
@@ -354,9 +354,10 @@
     ? `<p class="working">${a ? 'Paused until you answer.' : `Working… ${esc(r.lastActivity || '')}`}</p>`
     : `<div class="result ${failed ? 'failed' : ''}"><div class="md">${lightMarkdown(body)}</div>
         ${r.permissionDenials?.length ? `<p class="hint">Blocked tools: ${esc([...new Set(r.permissionDenials)].join(', '))}</p>` : ''}</div>`}
-      <div class="actions bottom">
+      <div class="actions bottom run-actions">
         ${r.status === 'running' ? `<button class="btn danger" data-act="run-cancel" ${busy}>Cancel run</button>` : ''}
-        ${['ready', 'failed'].includes(r.status) ? `<button class="btn primary" data-act="run-reviewed" ${busy}>Mark reviewed</button>` : ''}
+        ${r.status !== 'running' ? `<button class="btn primary" data-act="run-continue" ${busy}>Continue in a session</button>` : ''}
+        ${['ready', 'failed'].includes(r.status) ? `<button class="btn" data-act="run-reviewed" ${busy}>Mark reviewed</button>` : ''}
       </div></div>`);
   }
 
@@ -853,7 +854,10 @@
 
   function renderSession(view) {
     const s = session(S.view.id);
+    // A run continued as a session shows up with the computer's next state push.
+    if (!s && S.opening === S.view.id) { closeTerminal(); setHtml(view, '<section class="center"><p>Starting the session…</p></section>'); return; }
     if (!s) { closeTerminal(); setHtml(view, '<section class="center"><h2>That session is gone</h2><p>It was removed on the computer.</p></section>'); return; }
+    if (S.opening === s.id) S.opening = null;
     if (!T || T.id !== s.id || !view.querySelector('#term')) {
       closeTerminal();
       drawn.delete(view);
@@ -1362,6 +1366,15 @@
       if (await confirmSheet({ title: 'Allow everything?', body: 'This run stops asking: it runs scripts, fetches and other tools on your computer without your OK. Edits, pushes and sending messages stay blocked.', confirm: 'Allow everything' })) {
         withBusy(r.id, async () => { await ask('run:allowAll', r.id, true); toast('Allowing everything this run asks for'); });
       }
+    } else if (r && act === 'run-continue') {
+      // As on the computer: the run's conversation, resumed as a session in its trail and to-dos.
+      withBusy(r.id, async () => {
+        S.opening = r.id;
+        try { await ask('session:create', { resumeId: r.id, title: r.title, cwd: r.cwd }); } catch (e) { S.opening = null; throw e; }
+        for (const t of r.todoIds || []) ask('session:link', r.id, t).catch(() => {});
+        if (r.status === 'ready') ask('run:reviewed', r.id).catch(() => {});
+        go({ type: 'session', id: r.id });
+      });
     } else if (r && act === 'run-reviewed') {
       withBusy(r.id, async () => { await ask('run:reviewed', r.id); toast('Marked reviewed'); history.back(); });
     } else if (r && act === 'run-cancel') {

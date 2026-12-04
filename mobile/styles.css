@@ -82,6 +82,9 @@ button.main:active .title { color: var(--accent); }
 .actions .btn { flex: 1; }
 #resume .actions { margin-top: 10px; }
 .actions.bottom:empty { display: none; }
+/* Continue in a session and Mark reviewed don't fit side by side on a phone: one under the other. */
+.run-actions { flex-wrap: wrap; }
+.run-actions .btn { flex: 1 1 auto; white-space: nowrap; }
 .hint { color: var(--text-3); font-size: 12.5px; }
 .working { color: var(--text-2); }
 .result { background: var(--bg-raised); border: 1px solid var(--line-soft); border-radius: 14px; padding: 14px 16px; }

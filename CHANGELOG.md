@@ -2,6 +2,13 @@
 
 Stroll shows the new sections here once, after an update. **Settings › Updates › What's new** shows them all again.
 
+## 0.23.0 — 2026-12-04
+
+### Continue a run from the phone
+- **A finished background run has Continue in a session on the phone too,** as on the computer: it opens the run's conversation as a session, in the run's trail and to-dos.
+
+Nothing to install on the phone: the app loads the new version the next time it's opened.
+
 ## 0.22.1 — 2026-12-03
 
 ## 0.22.0 — 2026-12-02
