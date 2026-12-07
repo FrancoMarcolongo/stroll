@@ -2,6 +2,8 @@
 
 Stroll shows the new sections here once, after an update. **Settings › Updates › What's new** shows them all again.
 
+## 0.23.1 — 2026-12-07
+
 ## 0.23.0 — 2026-12-04
 
 ### Continue a run from the phone

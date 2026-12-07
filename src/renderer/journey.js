@@ -230,6 +230,11 @@
     sit: ['....r.r', '....r.r', '...rrer', '.rrrrrn', 'wrrrrr.', '.rr.rr.'],
     hop: ['.....r.r', '....r.r.', '...rrrer', '.rrrrrrn', 'wrrrrrr.', 'rr....r.'],
   };
+  // At Christmas, a reindeer peeking out of the woods (b hide, f its face, m muzzle, h an ear, c
+  // its pale ruff, l its belly, a antlers, n the red nose). Facing right.
+  const REINDEER = {
+    peek: ['.......a.a..a.a.', '.......aa....aa.', '........a....a..', '.........a..a...', '........hffff...', '.........fefmmn.', '.........fffm...', '.........cc.....', '.bbbbbbbbcc.....', 'wbbbbbbbbbb.....', '.llllllllbb.....', '.b.b.....b.b....', '.b.b.....b.b....', '.k.k.....k.k....'],
+  };
   const OUTLINE = '#15121c';
 
   const cache = new Map();
@@ -349,6 +354,7 @@
     deer: [DEER, { a: '#6b4a2e', b: '#a8743f', l: '#dcc196', w: '#f3eee4', e: '#1b1b22', n: '#2b2119', k: '#3a2a1c' }],
     owl: [OWL, { o: '#7a5a3c', l: '#cfb08a', y: '#ffd24a', f: '#e0a040' }],
     rabbit: [RABBIT, { r: '#a08a72', w: '#f3eee4', e: '#1b1b22', n: '#d98c8c' }],
+    reindeer: [REINDEER, { b: '#7a5236', f: '#9a6a48', m: '#cfa57a', h: '#7a5236', c: '#e6d8bd', l: '#cfb08a', w: '#efe6d6', a: '#d2bb8f', e: '#1b1b22', n: '#ff3b2f', k: '#3a2a1c' }],
   };
   function critterSprite(kind, pose, left) {
     const key = `${kind}|${pose}|${left ? 1 : 0}`;
@@ -472,6 +478,13 @@
       woof: (a, t) => { for (const dt of [0, 0.24]) { beep(a, t + dt, { type: 'sawtooth', freq: 280, to: 150, vol: 0.06, attack: 0.012, decay: 0.1, lp: 900 }); hiss(a, t + dt, { freq: 650, vol: 0.03, decay: 0.08 }); } },
       hoot: (a, t) => { beep(a, t, { freq: 420, to: 380, vol: 0.07, attack: 0.04, decay: 0.3 }); beep(a, t + 0.45, { freq: 400, to: 340, vol: 0.07, attack: 0.05, decay: 0.45 }); },
       tink: (a, t) => beep(a, t, { freq: 2400, to: 3300, vol: 0.03, decay: 0.25 }),
+      jingle: (a, t) => {
+        for (let i = 0; i < 9; i += 1) {
+          const at = t + i * 0.075 + Math.random() * 0.025;
+          beep(a, at, { type: 'triangle', freq: 2500 + Math.random() * 1100, vol: 0.022, attack: 0.002, decay: 0.16 });
+          hiss(a, at, { type: 'highpass', freq: 6500, vol: 0.018, attack: 0.001, decay: 0.05 });
+        }
+      },
       hop: (a, t) => beep(a, t, { freq: 170, to: 90, vol: 0.05, decay: 0.05 }),
       click: (a, t) => { hiss(a, t, { type: 'highpass', freq: 3000, vol: 0.1, attack: 0.001, decay: 0.03 }); hiss(a, t + 0.08, { type: 'highpass', freq: 2200, vol: 0.07, attack: 0.001, decay: 0.04 }); },
     };
@@ -1677,6 +1690,16 @@
     let nextEclipse = 0;
     let eclipse = null; // { from } (shown time)
     let pondSun = null; // where the sun's (or the moon's) in the pond: [x, y, up]
+    // Christmas, from 1 December to 6 January: a reindeer peeks out of the woods by the hub, its
+    // nose aglow. A click on it puts up a Christmas tree on each side of the fire, inside the loop
+    // (another takes them down), remembered on this computer. window.__journeyXmas = true (or
+    // false) sets the season by hand.
+    const XMAS_KEY = 'stroll.journey.xmasTrees';
+    let xmasTrees = false;
+    try { xmasTrees = localStorage.getItem(XMAS_KEY) === '1'; } catch { /* not remembered, then */ }
+    let xmasAt = -Infinity; // when they went up or came down: they rise out of the ground, or sink back
+    const xmasPoked = [0, 0]; // when each tree was clicked: its lights dance
+    let reindeer = null; // where it peeks out, for this world: { world, x, y, left, box, nose }
     let soundOn = Boolean(sound);
     // The season: 'auto' (from the date) or one picked on the dial in the map's corner.
     let seasonPick = SEASONS.includes(seasonInit) ? seasonInit : 'auto';
@@ -2182,6 +2205,7 @@
     function hubSpot() {
       const { hx, hy, hh, hub } = world;
       const boxes = [...Object.values(hub.areas), ...hub.solid].map(([x, y, w, h]) => [hx + x - 3, hy + y - 3, w + 6, h + 6]);
+      if (xmasTrees && xmasNow()) boxes.push(...xmasSpots().map(([x, y]) => [x - 13, y - 28, 26, 32]));
       const [px, py, prx, pry] = world.pond;
       const taken = (x, y) => boxes.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)
         || ((x - px) / (prx + 6)) ** 2 + ((y - py) / (pry + 6)) ** 2 <= 1;
@@ -2592,6 +2616,185 @@
       }
     }
 
+    // --- Christmas: the reindeer, and the trees it brings ---
+    function xmasNow() {
+      if (typeof window.__journeyXmas === 'boolean') return window.__journeyXmas;
+      const d = new Date();
+      return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
+    }
+    // Where it peeks out: where the woods start past the hub's grass, on its right (its left if the
+    // woods don't come in on the right), about halfway down, behind a holly bush of its own.
+    // Nowhere if there are no woods beside the hub, or only with a path through them.
+    function reindeerSpot() {
+      if (reindeer?.world === world) return reindeer;
+      const { hx, hy, hh, aw, ah, kind } = world;
+      const k = (x, y) => (x < 0 || y < 0 || x >= aw || y >= ah ? -1 : kind[y * aw + x]);
+      reindeer = { world, x: 0, y: 0, left: true, box: null, nose: null, ok: false, hop: 0 };
+      for (const dy of [0, -8, 8, -16, 16, -24, 24]) {
+        for (const s of [1, -1]) {
+          const y = hy + Math.round(hh / 2) + dy;
+          let edge = null;
+          for (let x = hx + HUB_W / 2; x > 0 && x < aw; x += s) if (k(x, y) === GROUND.FOREST) { edge = x; break; }
+          if (edge == null) continue;
+          const x = edge + s;
+          let clear = x > 10 && x < aw - 10;
+          for (let j = y - 16; j <= y + 2 && clear; j += 1) for (let i = x - 10; i <= x + 10; i += 1) if (![GROUND.FOREST, GROUND.MEADOW].includes(k(i, j))) { clear = false; break; }
+          if (!clear) continue;
+          Object.assign(reindeer, { x, y, left: s > 0, ok: true });
+          return reindeer;
+        }
+      }
+      return reindeer;
+    }
+    // Its holly bush: evergreen, berries and all (snow on it in winter).
+    let holly = null;
+    function hollyBush() {
+      const { season } = world;
+      if (holly?.season === season) return holly.cv;
+      const cv = document.createElement('canvas');
+      cv.width = 15; cv.height = 13;
+      const hg = cv.getContext('2d');
+      drawBush(hg, 7, 11, 5, rng(11), null, false, season === 'winter' ? CROWNS.winter : CROWNS.green, season === 'winter');
+      hg.fillStyle = '#c8302a';
+      for (const [x, y] of [[4, 4], [5, 5], [9, 3], [10, 4], [6, 8], [11, 8], [3, 8], [8, 6]]) hg.fillRect(x, y, 1, 1);
+      hg.fillStyle = '#ff7c6a';
+      for (const [x, y] of [[4, 4], [9, 3], [6, 8]]) hg.fillRect(x, y, 1, 1);
+      holly = { season, cv };
+      return cv;
+    }
+    // What glows at night this frame, for light(): [x, y, radius, [r, g, b], strength].
+    const xmasGlow = [];
+    // Drawn over the woods, at the edge of the trees: its head and antlers over the holly, the red
+    // nose aglow. Now and then it ducks behind the bush for a moment; clicked, it hops.
+    function drawReindeer(now) {
+      const d = reindeerSpot();
+      const img = critterSprite('reindeer', 'peek', d.left);
+      const s = d.left ? -1 : 1; // the way it faces
+      const duck = (now + d.x * 97) % 9000 < 700 ? 2 : 0;
+      const hop = now - d.hop < 360 ? Math.round(Math.sin(((now - d.hop) / 360) * Math.PI) * 3) : 0;
+      const x = d.x - Math.floor(img.width / 2);
+      const y = d.y - img.height + 1 + duck - hop;
+      g.drawImage(img, x, y);
+      const nx = d.left ? x + 2 : x + img.width - 3;
+      const ny = y + 6;
+      const pulse = 0.5 + 0.5 * Math.sin(now / 650);
+      g.globalCompositeOperation = 'lighter';
+      const grd = g.createRadialGradient(nx + 0.5, ny + 0.5, 0, nx + 0.5, ny + 0.5, 4);
+      grd.addColorStop(0, `rgba(255,70,50,${(0.22 + 0.2 * pulse).toFixed(3)})`);
+      grd.addColorStop(1, 'rgba(255,70,50,0)');
+      g.fillStyle = grd;
+      g.fillRect(nx - 4, ny - 4, 9, 9);
+      g.globalCompositeOperation = 'source-over';
+      if (pulse > 0.6) R(nx, ny, 1, 1, '#ff7a66');
+      const bx = d.x - s * 4 - 7;
+      const by = d.y - 11;
+      footShadow(bx + 7, d.y + 1, 11, 1, 0.22);
+      g.drawImage(hollyBush(), bx, by);
+      d.nose = [nx, ny];
+      d.box = [Math.min(x, bx) - 1, y - 1, Math.max(x + img.width, bx + 15) - Math.min(x, bx) + 2, d.y + 3 - y];
+      xmasGlow.push([nx + 0.5, ny + 0.5, 9, [255, 60, 40], 0.5 + 0.25 * pulse]);
+    }
+    function reindeerCard() {
+      return {
+        kind: 'reindeer', id: `reindeer:${xmasTrees ? 1 : 0}`, title: 'A reindeer', dot: 'none',
+        status: xmasTrees ? 'It brought the Christmas trees' : 'Peeking out of the woods, its nose aglow',
+        hint: xmasTrees ? 'Click, and it takes them back.' : 'Click, and see what it brought.',
+      };
+    }
+    // The trees: inside the loop, in its top corners, either side of the fire.
+    function xmasSpots() {
+      const { hx, hy, hub } = world;
+      return [[hx + 66, hy + hub.top + 30], [hx + HUB_W - 66, hy + hub.top + 30]];
+    }
+    // How far up they are, 0 to 1: rising out of the ground, or sinking back into it.
+    function xmasGrown(now) {
+      if (!xmasNow()) return 0;
+      const f = Math.min(1, Math.max(0, (now - xmasAt) / (xmasTrees ? 700 : 450)));
+      return xmasTrees ? f : 1 - f;
+    }
+    function toggleXmas(now) {
+      const grown = xmasGrown(now);
+      xmasTrees = !xmasTrees;
+      xmasAt = now - (xmasTrees ? grown * 700 : (1 - grown) * 450); // changed its mind halfway: from where they'd got to
+      try { localStorage.setItem(XMAS_KEY, xmasTrees ? '1' : '0'); } catch { /* for now, then */ }
+      reindeerSpot().hop = now;
+      busyUntil = now + 900;
+      play(xmasTrees ? 'jingle' : 'rustle');
+      if (xmasTrees) {
+        for (const [x, y] of xmasSpots()) {
+          for (let k = 0; k < 8; k += 1) bits.push({ kind: 'glint', x: Math.round(x - 9 + Math.random() * 18), y: Math.round(y - 24 + Math.random() * 22), at: now + 300 + k * 70 + Math.random() * 200, life: 480 });
+        }
+      }
+      hover = null; // its card says the new one
+    }
+    // A tree clicked: its lights dance, with a jingle.
+    function xmasTreeAt(ax, ay) {
+      if (xmasGrown(performance.now()) < 1) return -1;
+      return xmasSpots().findIndex(([x, y]) => ax >= x - 10 && ax < x + 11 && ay >= y - 25 && ay < y + 1);
+    }
+    function pokeXmasTree(i, now) {
+      xmasPoked[i] = now;
+      busyUntil = now + 1400;
+      play('jingle');
+      const [x, y] = xmasSpots()[i];
+      bits.push({ kind: 'glint', x, y: y - 23, at: now, life: 520 });
+      for (let k = 0; k < 4; k += 1) bits.push({ kind: 'glint', x: Math.round(x - 8 + Math.random() * 16), y: Math.round(y - 20 + Math.random() * 16), at: now + 120 + k * 110, life: 420 });
+    }
+    // A Christmas tree: three tiers of pine with baubles and twinkling lights, a star on top and
+    // presents at its foot. grown: rising out of the ground, the presents last.
+    const XMAS_TIERS = [[0, 9], [-6, 7], [-11, 5]]; // [rows up from the bottom one's, half its width at its foot]
+    const XMAS_BALLS = [[-6, -5, '#d23a32'], [2, -5, '#4f8fd6'], [5, -6, '#f2c84b'], [-2, -8, '#f2c84b'], [-5, -11, '#4f8fd6'], [3, -11, '#d23a32'], [0, -13, '#f2c84b'], [2, -16, '#d23a32'], [-3, -15, '#f2c84b']];
+    const XMAS_BULBS = [[-1, -5], [6, -5], [-4, -6], [3, -7], [-1, -9], [2, -9], [-3, -11], [4, -12], [-3, -13], [2, -14], [-1, -16], [3, -15], [-1, -19], [1, -17]];
+    const XMAS_GIFTS = [
+      [[-10, -3, 5, 3, '#c0473a', '#f2d36b'], [5, -2, 4, 2, '#3f8a5a', '#e8584a']],
+      [[-9, -2, 4, 2, '#4f7fc4', '#f4f1ea'], [4, -3, 5, 3, '#dcae5a', '#c0473a']],
+    ];
+    function drawXmasTree(x, y, now, grown, i) {
+      const e = 1 - (1 - grown) ** 2;
+      const drop = Math.round(27 * (1 - e));
+      const T = (xx, yy, w, h, c) => R(xx, yy + drop, w, h, c);
+      footShadow(x, y, Math.max(2, Math.round(17 * e)), 2, 0.3);
+      g.save();
+      g.beginPath(); g.rect(x - 16, y - 30, 33, 31); g.clip(); // the ground it rises out of
+      T(x - 1, y - 4, 3, 4, P.trunkD); T(x - 1, y - 4, 2, 4, P.trunk);
+      const snow = world.season === 'winter';
+      for (const [dy, w] of XMAS_TIERS) {
+        for (let j = 0; j < 7; j += 1) {
+          const half = Math.max(1, Math.round((w * (j + 1)) / 7));
+          const yy = y - 10 + dy + j;
+          T(x - half - 1, yy, half * 2 + 3, 1, P.treeO);
+          T(x - half, yy, half * 2 + 1, 1, j === 6 ? P.pineD : P.pine);
+          if (j < 6) T(x - half, yy, half + (snow && j < 3 ? 1 : 0), 1, snow && j < 3 ? SNOW : P.pineL);
+        }
+      }
+      for (const [dx, dy, c] of XMAS_BALLS) { T(x + dx, y + dy, 1, 1, c); }
+      // The lights twinkle on and off, each in its own time; clicked, they dance.
+      const poked = now - xmasPoked[i] < 1300;
+      XMAS_BULBS.forEach(([dx, dy], k) => {
+        const on = poked ? Math.floor(now / 90 + k) % 2 === 0 : Math.sin(now / 520 + k * 2.3 + i * 1.7) > -0.3;
+        const c = P.bulbs[(k + i) % P.bulbs.length];
+        T(x + dx, y + dy, 1, 1, on ? c : shade(c, 0.45));
+        if (on && grown === 1) xmasGlow.push([x + dx + 0.5, y + dy + 0.5, 3, rgb(c), 0.25]);
+      });
+      // The star, with a sparkle now and then.
+      const sy = y - 23;
+      T(x, sy - 2, 1, 1, '#8a6418'); T(x - 2, sy, 1, 1, '#8a6418'); T(x + 2, sy, 1, 1, '#8a6418');
+      T(x, sy - 1, 1, 3, '#f2c84b'); T(x - 1, sy, 3, 1, '#f2c84b'); T(x, sy, 1, 1, '#fff6d0');
+      if (poked || (now + i * 1900) % 3800 < 260) { T(x, sy - 3, 1, 1, '#fff6d0'); T(x - 3, sy, 1, 1, '#fff6d0'); T(x + 3, sy, 1, 1, '#fff6d0'); T(x, sy + 2, 1, 1, '#fff6d0'); }
+      g.restore();
+      if (grown === 1) xmasGlow.push([x + 0.5, sy + 0.5, 10, [255, 214, 120], 0.55]);
+      // The presents, once it's up: a box, its ribbon both ways and a bow on top.
+      if (grown < 0.85) return;
+      for (const [dx, dy, w, h, c, rib] of XMAS_GIFTS[i]) {
+        const bx = x + dx; const by = y + dy;
+        R(bx - 1, by - 1, w + 2, h + 2, shade(c, 0.4));
+        R(bx, by, w, h, c); R(bx, by + h - 1, w, 1, shade(c, 0.78));
+        const mid = bx + Math.floor(w / 2);
+        R(mid, by, 1, h, rib); R(bx, by + Math.floor(h / 2), w, 1, rib);
+        R(mid - 1, by - 2, 1, 1, rib); R(mid + 1, by - 2, 1, 1, rib);
+      }
+    }
+
     let synced = 0;
     function step(now, dt) {
       if (now - synced > 4000) { synced = now; sync(now); }
@@ -2726,6 +2929,7 @@
       g.globalCompositeOperation = 'source-over';
       g.globalAlpha = 1;
       g.drawImage(world.canvas, 0, 0);
+      xmasGlow.length = 0;
       const t = Math.floor(now / 125); // the art's own frames: 8 a second
       const hour = hourNow();
       const ecl = eclipseNow();
@@ -2758,6 +2962,8 @@
       for (const c of world.clearings) items.push({ y: c.board.foot, draw: () => drawBoard(c, now) });
       if (dog.placed) items.push({ y: dog.y, draw: () => drawDog(now) });
       for (const c of critters) if (c.kind === 'deer' || c.kind === 'rabbit' || c.kind === 'owl') items.push({ y: c.y, draw: () => drawCritter(c, now) });
+      const grown = xmasGrown(now);
+      if (grown > 0) xmasSpots().forEach(([x, y], i) => items.push({ y, draw: () => drawXmasTree(x, y, now, grown, i) }));
       for (const w of walkers.values()) {
         if (w.unplaced) continue;
         if (!w.held) items.push({ y: w.y, draw: () => walker(w, now, t) }); // their pets wait for them
@@ -3020,6 +3226,7 @@
         g.drawImage(atlas, f.sx, f.sy, f.w, f.cut, dx + l, dy, f.w, f.cut);
       }
       for (const [x, y] of world.shrooms) drawShroom(g, x, y);
+      if (xmasNow() && reindeerSpot().ok) drawReindeer(now);
     }
     // Now and then, on a gust, a leaf comes off a tree at the edge of the woods and drifts.
     // Autumn: more of them, turned; spring: petals; winter: none.
@@ -3156,6 +3363,7 @@
           const rr = flicker ? r * (0.93 + 0.05 * Math.sin(now / 130) + 0.03 * Math.sin(now / 47)) : r;
           glow(x, y, rr, c, 0.4 * sky.lamps);
         }
+        for (const [x, y, r, c, a] of xmasGlow) glow(x, y, r, c, a * sky.lamps);
         world.glades.forEach((_, i) => {
           // One caught flies up and away, bright, and is back a while later.
           const got = caught.get(i);
@@ -3526,6 +3734,10 @@
         const f = (now - b.at) / b.life;
         if (b.kind === 'spark') {
           R(b.x + b.vx * s, b.y + b.vy * s - 6 * s * s, 1, 1, P.fire[f < 0.3 ? 0 : f < 0.7 ? 1 : 2]);
+        } else if (b.kind === 'glint') {
+          const c = f < 0.5 ? '#fff6d0' : '#f2c84b';
+          R(b.x, b.y, 1, 1, c);
+          if (f > 0.2 && f < 0.7) { R(b.x - 1, b.y, 1, 1, c); R(b.x + 1, b.y, 1, 1, c); R(b.x, b.y - 1, 1, 1, c); R(b.x, b.y + 1, 1, 1, c); }
         } else if (b.kind === 'leaf') {
           const x = b.x + b.drift * s + Math.sin(s * 5 + b.ph) * 2;
           const y = b.y + 12 * s;
@@ -3757,6 +3969,7 @@
       if (world) {
         const cr = critters.filter(c => c.box && (c.kind === 'owl' ? c.state !== 'fly' : c.kind === 'deer' || c.kind === 'rabbit') && inside(c.box)).sort((a, b) => b.y - a.y)[0];
         if (cr) return critterCard(cr);
+        if (xmasNow() && reindeer?.world === world && inside(reindeer.box)) return reindeerCard();
         for (const st of storms()) {
           if (inside(cloudBox(st.c, now))) {
             return { kind: 'cloud', id: `cloud:${st.c.key}`, runId: st.p.id, title: `Rain over “${st.c.title}”`, status: `A background run went wrong: “${st.p.title || 'Background run'}”`, dot: 'none', hint: 'Click to see what happened. It clears once you have.' };
@@ -4096,6 +4309,8 @@
       const [ax, ay] = artAt(e);
       const now = performance.now();
       if (catchFirefly(ax, ay, now)) return;
+      const xt = xmasTreeAt(ax, ay);
+      if (xt >= 0) { pokeXmasTree(xt, now); return; }
       const f = world.flora.filter(x => within([x.x + x.ox, x.y + x.oy, x.w, x.h - 1], ax, ay)).sort((a, b) => b.y - a.y)[0];
       if (f) pokeTree(f, now);
     }
@@ -4288,6 +4503,7 @@
       else if (p.kind === 'time') { if (asking?.time) closeAsk(); else askTime(); }
       else if (p.kind === 'dog') pokeDog(now);
       else if (p.kind === 'critter') scare(p.critter, now);
+      else if (p.kind === 'reindeer') { toggleXmas(now); hoverAt(e); }
       else if (p.kind === 'cloud') onOpen(p.runId, 'run');
       else if (p.kind === 'smoke') { unburn(p.burn.t); play('paper'); onUndoTodo(p.burn.t.id); }
       else if (p.kind === 'letters') { play('paper'); askLetters(p.c); }
