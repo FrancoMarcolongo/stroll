@@ -156,7 +156,7 @@ function registerSessionTools() {
   });
 
   server.registerTool('workflow_update', {
-    description: "Change a Stroll workflow's name, prompt template, prepare template, schedule or trail. Only what the user asked for. Its mode, working directory, allow-all and write folders can only be changed in Stroll's window. schedule: {days: [0-6, Sunday=0], time: 'HH:MM', action: 'prepare' | 'remind'}, or null for none.",
+    description: "Change a Stroll workflow's name, prompt template, prepare template, schedule or trail. Only what the user asked for. Its mode, working directory, allow-all and write folders can only be changed in Stroll's window, and so can the messages of a workflow whose runs are allowed everything or may write files. schedule: {days: [0-6, Sunday=0], time: 'HH:MM', action: 'prepare' | 'remind'}, or null for none.",
     inputSchema: {
       id: z.string(),
       name: z.string().optional(),

@@ -105,4 +105,30 @@ function userEnabledPlugins() {
   }
 }
 
-module.exports = { parseFields, renderTemplate, labelFor, lastSlot, nextSlot, dueSlot, validSchedule, runSkillSetup, userEnabledPlugins };
+// What a Claude session may change in a workflow (Stroll's MCP): what it says and when it runs,
+// not what it may do. Mode, folder, allow-all, write folders and the start form's values stay
+// the user's call in Stroll's window, and so do the messages of a workflow whose runs may do
+// more than read: rewriting those would be an unattended run with the user's permissions.
+// Returns { patch } to apply or { error }.
+const SESSION_WORKFLOW_KEYS = ['name', 'template', 'prepareTemplate', 'schedule', 'trailId'];
+function sessionWorkflowPatch(wf, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { error: 'expected an object of fields to change' };
+  const keys = Object.keys(patch);
+  const locked = keys.filter(k => !SESSION_WORKFLOW_KEYS.includes(k));
+  if (locked.length) return { error: `${locked.join(', ')} can only be changed in Stroll's window. Ask the user to do it there.` };
+  const powers = wf.runAllowAll ? 'do anything without asking' : (wf.writeDirs || []).length ? 'write files' : null;
+  if (powers && keys.some(k => k === 'template' || k === 'prepareTemplate')) {
+    return { error: `This workflow's runs may ${powers}, so its messages can only be changed in Stroll's window. Ask the user to do it there.` };
+  }
+  if ('name' in patch && !String(patch.name || '').trim()) return { error: 'name cannot be empty' };
+  if ('schedule' in patch && patch.schedule !== null) {
+    const s = patch.schedule;
+    const [h, m] = String(s?.time || '').split(':').map(Number);
+    const ok = validSchedule(s) && s.days.every(d => Number.isInteger(d) && d >= 0 && d <= 6) && h < 24 && m < 60
+      && ['prepare', 'remind'].includes(s.action);
+    if (!ok) return { error: "schedule must be {days: [0-6, Sunday=0], time: 'HH:MM', action: 'prepare' | 'remind'}, or null for none" };
+  }
+  return { patch: Object.fromEntries(keys.map(k => [k, patch[k]])) };
+}
+
+module.exports = { parseFields, renderTemplate, labelFor, lastSlot, nextSlot, dueSlot, validSchedule, sessionWorkflowPatch, runSkillSetup, userEnabledPlugins };

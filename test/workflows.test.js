@@ -50,3 +50,22 @@ test('dueSlot: due once per slot, never for one before the schedule was set, mis
   assert.equal(dueSlot({ ...wf, lastSlotAt: new Date(at(2026, 11, 25, 10, 0)).toISOString() }, now, grace), null);
   assert.equal(dueSlot({ ...wf, scheduleSetAt: new Date(at(2026, 11, 25, 11, 0)).toISOString() }, now, grace), null);
 });
+
+test('sessionWorkflowPatch: a session changes what a workflow says and when, not what it may do', () => {
+  const plain = { runAllowAll: false, writeDirs: [] };
+  const { sessionWorkflowPatch } = require('../src/main/workflows');
+  assert.deepEqual(sessionWorkflowPatch(plain, { template: 'Hi', schedule: null, trailId: 't1' }), { patch: { template: 'Hi', schedule: null, trailId: 't1' } });
+  assert.deepEqual(sessionWorkflowPatch(plain, { schedule: weekdays }), { patch: { schedule: weekdays } });
+  // What it may do, and the start form's values, only in Stroll's window.
+  for (const k of ['mode', 'cwd', 'runAllowAll', 'writeDirs', 'values', 'due']) assert.match(sessionWorkflowPatch(plain, { [k]: 1 }).error, /Stroll's window/);
+  // Its messages too, once its runs may write or do anything; its schedule stays open.
+  assert.match(sessionWorkflowPatch({ runAllowAll: true }, { prepareTemplate: 'rm -rf' }).error, /do anything/);
+  assert.match(sessionWorkflowPatch({ writeDirs: ['/tmp'] }, { template: 'x' }).error, /write files/);
+  assert.ok(sessionWorkflowPatch({ runAllowAll: true }, { schedule: weekdays, name: 'Daily' }).patch);
+  // A bad schedule is refused, never saved as "no schedule".
+  for (const schedule of [{ days: [1], time: '9', action: 'prepare' }, { days: [7], time: '09:00', action: 'remind' }, { days: [1], time: '25:00', action: 'remind' }, { days: [1], time: '09:00', action: 'run' }, { days: [], time: '09:00', action: 'remind' }]) {
+    assert.match(sessionWorkflowPatch(plain, { schedule }).error, /schedule must be/);
+  }
+  assert.match(sessionWorkflowPatch(plain, { name: '  ' }).error, /name/);
+  assert.match(sessionWorkflowPatch(plain, null).error, /expected an object/);
+});

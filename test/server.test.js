@@ -1,0 +1,34 @@
+// The local API sessions reach through Stroll's MCP: its token, and the workflow and session
+// routes, on a throwaway Server with stand-in handlers.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Server } = require('../src/main/server');
+
+test('server: workflow and session routes', async t => {
+  const calls = [];
+  const server = new Server();
+  const port = await server.start({
+    listWorkflows: () => [{ id: 'w1' }],
+    updateWorkflow: (id, patch) => { calls.push(['update', id, patch]); return id !== 'w1' ? null : patch.mode ? { error: 'mode can only be changed in Stroll\'s window' } : { id, ...patch }; },
+    startSession: b => { calls.push(['start', b]); return b.cwd === '/nope' ? { error: 'no' } : { id: 's2', title: b.title || null }; },
+    stopSession: id => (id === 's1' ? { id, stopped: true } : null),
+    listSessions: () => [{ id: 's1' }],
+  });
+  t.after(() => server.stop());
+  const call = async (method, path, body, token = server.token) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { 'X-Stroll-Token': token, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    return [r.status, await r.json()];
+  };
+
+  assert.equal((await call('GET', '/api/workflows', null, 'x'.repeat(server.token.length)))[0], 401);
+  assert.deepEqual(await call('GET', '/api/workflows'), [200, [{ id: 'w1' }]]);
+  assert.deepEqual(await call('PATCH', '/api/workflows/w1', { template: 'Hi' }), [200, { id: 'w1', template: 'Hi' }]);
+  assert.equal((await call('PATCH', '/api/workflows/w1', { mode: 'run' }))[0], 400);
+  assert.equal((await call('PATCH', '/api/workflows/w9', { template: 'Hi' }))[0], 404);
+  assert.deepEqual(await call('GET', '/api/sessions'), [200, [{ id: 's1' }]]);
+  assert.deepEqual(await call('POST', '/api/sessions', { prompt: 'Go', title: 'T' }), [200, { id: 's2', title: 'T' }]);
+  assert.equal((await call('POST', '/api/sessions', { cwd: '/nope' }))[0], 400);
+  assert.deepEqual(await call('POST', '/api/sessions/s1/stop'), [200, { id: 's1', stopped: true }]);
+  assert.equal((await call('POST', '/api/sessions/s9/stop'))[0], 404);
+  assert.deepEqual(calls.map(c => c[0]), ['update', 'update', 'update', 'start', 'start']);
+});

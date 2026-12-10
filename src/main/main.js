@@ -24,7 +24,7 @@ const { Runs } = require('./runs');
 const { Approvals } = require('./approvals');
 const { Server, writeHookSettings, writeMcpConfig } = require('./server');
 const { recentSessions, firstPrompt, runningElsewhere } = require('./recent');
-const { parseFields, renderTemplate, dueSlot, nextSlot, validSchedule } = require('./workflows');
+const { parseFields, renderTemplate, dueSlot, nextSlot, validSchedule, sessionWorkflowPatch } = require('./workflows');
 const { parseChangelog, cmpVersion, unseenSections } = require('./changelog');
 const files = require('./files');
 
@@ -899,14 +899,13 @@ async function boot() {
       return { id, stopped: true };
     },
     // Sessions may edit what a workflow says and when it runs, not what it is allowed to do
-    // (mode, cwd, allow-all, write folders): those stay the user's call in Stroll's window.
-    listWorkflows: () => store.state.workflows.map(w => ({ id: w.id, name: w.name, cwd: w.cwd, mode: w.mode, template: w.template, prepareTemplate: w.prepareTemplate, schedule: w.schedule, nextAt: w.nextAt, trailId: w.trailId || null, runAllowAll: Boolean(w.runAllowAll), writeDirs: w.writeDirs || [] })),
-    updateWorkflow: (id, patch = {}) => {
-      if (!store.workflow(id)) return null;
-      const locked = ['mode', 'cwd', 'runAllowAll', 'writeDirs'].filter(k => k in patch);
-      if (locked.length) return { error: `${locked.join(', ')} can only be changed in Stroll's window. Ask the user to do it there.` };
-      if ('name' in patch && !String(patch.name || '').trim()) return { error: 'name cannot be empty' };
-      return store.updateWorkflow(id, cleanWorkflow(patch));
+    // (sessionWorkflowPatch in workflows.js).
+    listWorkflows:() => store.state.workflows.map(w => ({ id: w.id, name: w.name, cwd: w.cwd, mode: w.mode, template: w.template, prepareTemplate: w.prepareTemplate, schedule: w.schedule, nextAt: w.nextAt, trailId: w.trailId || null, runAllowAll: Boolean(w.runAllowAll), writeDirs: w.writeDirs || [] })),
+    updateWorkflow: (id, patch) => {
+      const wf = store.workflow(id);
+      if (!wf) return null;
+      const r = sessionWorkflowPatch(wf, patch);
+      return r.error ? r : store.updateWorkflow(id, cleanWorkflow(r.patch));
     },
     // Same as the New session button; it shows up in the session list without taking focus.
     startSession: ({ cwd, title, prompt, todoIds, trailId, sessionId } = {}) => {
