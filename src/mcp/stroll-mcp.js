@@ -126,6 +126,55 @@ function registerSessionTools() {
     try { return text(await api('POST', '/api/trails/note', { text: note, replaces: replaces || null, trailId: trail_id || null, sessionId: SESSION })); } catch (e) { return fail(e); }
   });
 
+  server.registerTool('session_start', {
+    description: "Start a new Claude session in Stroll. It shows up in the user's session list like one they started, with the usual permission prompts. Only when the user asked for it. prompt is its first message. It lands in this session's trail unless trail_id says otherwise (null for none).",
+    inputSchema: {
+      prompt: z.string().optional().describe('First message sent to the new session'),
+      title: z.string().optional(),
+      cwd: z.string().optional().describe("Working directory; defaults to the trail's, then Stroll's default"),
+      todo_ids: z.array(z.string()).optional().describe('To-dos the session works on'),
+      trail_id: z.string().nullable().optional(),
+    },
+  }, async ({ prompt, title, cwd, todo_ids, trail_id }) => {
+    const body = { prompt, title, cwd, todoIds: todo_ids || [], sessionId: SESSION };
+    if (trail_id !== undefined) body.trailId = trail_id;
+    try { return text(await api('POST', '/api/sessions', body)); } catch (e) { return fail(e); }
+  });
+
+  server.registerTool('session_stop', {
+    description: 'Stop a live Claude session in Stroll, like closing it there: its process ends and it stays in the list, resumable. Only when the user asked for it; check sessions_list for the id first.',
+    inputSchema: { id: z.string() },
+  }, async ({ id }) => {
+    try { return text(await api('POST', `/api/sessions/${encodeURIComponent(id)}/stop`)); } catch (e) { return fail(e); }
+  });
+
+  server.registerTool('workflow_list', {
+    description: "List the user's Stroll workflows: saved prompts started by hand or on a schedule, with their template, schedule and permissions.",
+    inputSchema: {},
+  }, async () => {
+    try { return text(await api('GET', '/api/workflows')); } catch (e) { return fail(e); }
+  });
+
+  server.registerTool('workflow_update', {
+    description: "Change a Stroll workflow's name, prompt template, prepare template, schedule or trail. Only what the user asked for. Its mode, working directory, allow-all and write folders can only be changed in Stroll's window. schedule: {days: [0-6, Sunday=0], time: 'HH:MM', action: 'prepare' | 'remind'}, or null for none.",
+    inputSchema: {
+      id: z.string(),
+      name: z.string().optional(),
+      template: z.string().optional(),
+      prepare_template: z.string().optional(),
+      schedule: z.object({ days: z.array(z.number().int().min(0).max(6)), time: z.string(), action: z.enum(['prepare', 'remind']) }).nullable().optional(),
+      trail_id: z.string().nullable().optional(),
+    },
+  }, async ({ id, name, template, prepare_template, schedule, trail_id }) => {
+    const patch = {};
+    if (name !== undefined) patch.name = name;
+    if (template !== undefined) patch.template = template;
+    if (prepare_template !== undefined) patch.prepareTemplate = prepare_template;
+    if (schedule !== undefined) patch.schedule = schedule;
+    if (trail_id !== undefined) patch.trailId = trail_id;
+    try { return text(await api('PATCH', `/api/workflows/${encodeURIComponent(id)}`, patch)); } catch (e) { return fail(e); }
+  });
+
   server.registerTool('sessions_list', {
     description: 'List Claude sessions managed by Stroll and their status (working, waiting for the user, idle, closed).',
     inputSchema: {},

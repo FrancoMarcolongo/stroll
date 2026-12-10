@@ -890,6 +890,34 @@ async function boot() {
     requestApproval: body => approvals.request(body),
     getApproval: id => approvals.get(id),
     listSessions: () => store.state.sessions.map(s => ({ id: s.id, title: s.title, cwd: s.cwd, live: s.live, status: s.status, preview: s.preview, todoIds: s.todoIds, trailId: s.trailId || null, lastActivityAt: s.lastActivityAt })),
+    // Same as closing it in Stroll: the process ends, the session stays in the list to resume.
+    stopSession: id => {
+      const s = store.session(id);
+      if (!s) return null;
+      if (!s.live) return { id, stopped: false, note: 'already closed' };
+      sessions.kill(id);
+      return { id, stopped: true };
+    },
+    // Sessions may edit what a workflow says and when it runs, not what it is allowed to do
+    // (mode, cwd, allow-all, write folders): those stay the user's call in Stroll's window.
+    listWorkflows: () => store.state.workflows.map(w => ({ id: w.id, name: w.name, cwd: w.cwd, mode: w.mode, template: w.template, prepareTemplate: w.prepareTemplate, schedule: w.schedule, nextAt: w.nextAt, trailId: w.trailId || null, runAllowAll: Boolean(w.runAllowAll), writeDirs: w.writeDirs || [] })),
+    updateWorkflow: (id, patch = {}) => {
+      if (!store.workflow(id)) return null;
+      const locked = ['mode', 'cwd', 'runAllowAll', 'writeDirs'].filter(k => k in patch);
+      if (locked.length) return { error: `${locked.join(', ')} can only be changed in Stroll's window. Ask the user to do it there.` };
+      if ('name' in patch && !String(patch.name || '').trim()) return { error: 'name cannot be empty' };
+      return store.updateWorkflow(id, cleanWorkflow(patch));
+    },
+    // Same as the New session button; it shows up in the session list without taking focus.
+    startSession: ({ cwd, title, prompt, todoIds, trailId, sessionId } = {}) => {
+      const ids = (Array.isArray(todoIds) ? todoIds : []).filter(t => store.todo(t));
+      const trail = trailId !== undefined ? trailId : (store.session(sessionId)?.trailId || undefined);
+      try {
+        const id = sessions.create({ cwd: cwd || undefined, title: title || undefined, firstMessage: prompt || null, todoIds: ids, trailId: trail });
+        clearTodoStarts(ids);
+        return { id, title: store.session(id)?.title || title || null };
+      } catch (e) { return { error: e.message }; }
+    },
     listTrails: () => store.state.trails.filter(t => t.status === 'active')
       .map(t => ({ id: t.id, title: t.title, cwd: t.cwd, liveSessions: store.state.sessions.filter(x => x.trailId === t.id && x.live).length, openTodos: store.state.todos.filter(x => x.trailId === t.id && x.status === 'open').length })),
     getTrail: (trailId, sessionId) => trailForApi(trailId, sessionId) || { error: trailId ? 'no such trail' : NO_TRAIL },
