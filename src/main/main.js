@@ -995,6 +995,9 @@ if (!app.requestSingleInstanceLock()) {
       quitting = true;
       if (busy || running) { app.quit(); return; }
     }
+    // Mark the open sessions to reopen before killing them: each one's exit handler marks it
+    // closed and saves again after the flush below, so `live` alone is gone by the next start.
+    for (const s of store?.state.sessions || []) if (s.live) s.restorable = true;
     sessions?.killAll();
     sessions?.stop();
     runs?.killAll();
