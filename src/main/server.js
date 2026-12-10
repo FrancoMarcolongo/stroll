@@ -144,7 +144,21 @@ class Server {
       return a ? json(200, a) : json(404, { error: 'no such approval' });
     }
     if (parts[1] === 'runs' && req.method === 'GET') return json(200, h.listRuns(url.searchParams.get('status')));
-    if (parts[1] === 'sessions' && req.method === 'GET') return json(200, h.listSessions());
+    if (parts[1] === 'sessions' && parts.length === 2 && req.method === 'GET') return json(200, h.listSessions());
+    if (parts[1] === 'sessions' && parts.length === 2 && req.method === 'POST') {
+      const r = h.startSession(await body());
+      return r.error ? json(400, r) : json(200, r);
+    }
+    if (parts[1] === 'sessions' && parts.length === 4 && parts[3] === 'stop' && req.method === 'POST') {
+      const r = h.stopSession(parts[2]);
+      return r ? json(200, r) : json(404, { error: 'no such session' });
+    }
+    if (parts[1] === 'workflows' && parts.length === 2 && req.method === 'GET') return json(200, h.listWorkflows());
+    if (parts[1] === 'workflows' && parts.length === 3 && req.method === 'PATCH') {
+      const w = h.updateWorkflow(parts[2], await body());
+      if (w?.error) return json(400, w);
+      return w ? json(200, w) : json(404, { error: 'no such workflow' });
+    }
     return json(404, { error: 'not found' });
   }
 
