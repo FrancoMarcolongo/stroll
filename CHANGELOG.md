@@ -2,6 +2,11 @@
 
 Stroll shows the new sections here once, after an update. **Settings › Updates › What's new** shows them all again.
 
+## 0.23.2 — 2026-12-21
+
+### Sessions in your home folder start again
+- **A new session in your home folder no longer waits at "Trust this folder?"** Claude Code renamed that question, and Stroll stopped recognising it; it answers it for you again.
+
 ## 0.23.1 — 2026-12-07
 
 ## 0.23.0 — 2026-12-04

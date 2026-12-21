@@ -25,11 +25,12 @@ const oneLine = s => (s ? String(s).replace(/\s+/g, ' ').trim().slice(0, 200) : 
 const SUBAGENT_TOOLS = ['Task', 'Agent'];
 const stripAnsi = s => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b[()][0-9A-Za-z]/g, '');
 
-// The TUI draws spaces as cursor moves, so text is compared with whitespace removed. "No, exit"
-// is selected first and one arrow down is "Yes, I trust this folder". The dialog can redraw
-// (resetting the choice) right after it appears, so each key waits for the screen to go quiet,
-// and Enter only goes out while "Yes" is the one selected; otherwise it gives up and the user
-// answers as usual.
+// The TUI draws spaces as cursor moves, so text is compared with whitespace removed. Only the
+// options are matched, since the heading changes between versions ("Accessing workspace", then
+// "Trust this folder?" in 2.1.353). "No, exit" is selected first and one arrow down is "Yes, I
+// trust this folder". The dialog can redraw (resetting the choice) right after it appears, so
+// each key waits for the screen to go quiet, and Enter only goes out while "Yes" is the one
+// selected; otherwise it gives up and the user answers as usual.
 function watchTrustPrompt(entry, data) {
   const tr = entry.trust;
   const send = keys => { try { entry.proc.write(keys); } catch (_) { entry.trust = null; } };
@@ -40,7 +41,7 @@ function watchTrustPrompt(entry, data) {
   const no = tr.text.lastIndexOf('❯No,exit');
   if (tr.moved && yes > no) {
     tr.timer = setTimeout(() => { entry.trust = null; send('\r'); }, TRUST_QUIET_MS);
-  } else if (no >= 0 && tr.text.includes('Accessingworkspace') && tr.text.indexOf('Yes,Itrustthisfolder', no) > no) {
+  } else if (no >= 0 && tr.text.indexOf('Yes,Itrustthisfolder', no) > no) {
     tr.timer = setTimeout(() => { tr.moved = true; tr.tries += 1; tr.text = ''; send('\x1b[B'); }, TRUST_QUIET_MS);
   }
 }
@@ -173,7 +174,7 @@ class Sessions extends EventEmitter {
     const now = Date.now();
     const entry = { proc, cols, rows, chunks: [], size: 0, seq: 0, modes: new Map(), startedAt: now, lastDataAt: now, lastHookAt: 0, gotHook: false, bg: new BackgroundTracker() };
     // Claude Code never remembers trust for the home folder ("home trust is session-only"), so
-    // every session there, resumed ones too, opens on its "Accessing workspace" prompt. Answer
+    // every session there, resumed ones too, opens on its trust prompt. Answer
     // it: in HOME, the folder's project settings are the user's own settings.
     if (path.resolve(dir) === os.homedir()) entry.trust = { text: '', moved: false, tries: 0, timer: null };
     this.live.set(id, entry);
