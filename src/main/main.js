@@ -1015,16 +1015,17 @@ if (!app.requestSingleInstanceLock()) {
       const busy = sessions?.busyCount() || 0;
       const running = runs?.busyCount() || 0;
       if (busy || running) {
-        e.preventDefault();
         const what = [busy && `${busy} session${busy === 1 ? ' is' : 's are'} working`, running && `${running} background run${running === 1 ? ' is' : 's are'} running`].filter(Boolean).join(' and ');
         const choice = dialog.showMessageBoxSync(win || undefined, {
           type: 'warning', buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1,
           message: 'Quit Stroll?', detail: `${what}. Quitting stops them. Sessions can be resumed later; background runs can't.`,
         });
-        if (choice !== 0) return;
+        // The dialog blocks, so only Cancel stops the quit. Cancelling and calling app.quit() again
+        // from in here ran the cleanup, but the outer, cancelled quit won and the app lived on with
+        // no window and no API: it took a second ⌘Q.
+        if (choice !== 0) { e.preventDefault(); return; }
       }
       quitting = true;
-      if (busy || running) { app.quit(); return; }
     }
     // Mark the open sessions to reopen before killing them: each one's exit handler marks it
     // closed and saves again after the flush below, so `live` alone is gone by the next start.
