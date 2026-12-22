@@ -133,6 +133,11 @@ class Server {
     if (parts[1] === 'trails') {
       const reply = r => (r && r.error ? json(400, r) : json(200, r));
       if (parts.length === 2 && req.method === 'GET') return json(200, h.listTrails());
+      if (parts.length === 2 && req.method === 'POST') {
+        const b = await body();
+        if (!b.title || !String(b.title).trim()) return json(400, { error: 'title is required' });
+        return reply(h.addTrail(b));
+      }
       if (parts[2] === 'suggest' && req.method === 'POST') return reply(h.suggestTrailNote(await body()));
       if (parts[2] === 'note' && req.method === 'POST') return reply(h.addTrailNote(await body()));
       // "current": the trail of the session asking (?session=…).

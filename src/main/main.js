@@ -919,6 +919,10 @@ async function boot() {
     },
     listTrails: () => store.state.trails.filter(t => t.status === 'active')
       .map(t => ({ id: t.id, title: t.title, cwd: t.cwd, liveSessions: store.state.sessions.filter(x => x.trailId === t.id && x.live).length, openTodos: store.state.todos.filter(x => x.trailId === t.id && x.status === 'open').length })),
+    addTrail: ({ title, notes, cwd }) => {
+      const t = store.addTrail({ title, notes, cwd });
+      return { id: t.id, title: t.title, cwd: t.cwd };
+    },
     getTrail: (trailId, sessionId) => trailForApi(trailId, sessionId) || { error: trailId ? 'no such trail' : NO_TRAIL },
     suggestTrailNote: ({ trailId, sessionId, text, replaces }) => {
       const t = store.trail(trailId || store.session(sessionId)?.trailId);

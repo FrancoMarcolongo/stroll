@@ -32,3 +32,15 @@ test('server: workflow and session routes', async t => {
   assert.equal((await call('POST', '/api/sessions/s9/stop'))[0], 404);
   assert.deepEqual(calls.map(c => c[0]), ['update', 'update', 'update', 'start', 'start']);
 });
+
+test('server: trail create route', async t => {
+  const server = new Server();
+  const port = await server.start({ addTrail: b => ({ id: 't1', title: b.title, cwd: b.cwd || null }) });
+  t.after(() => server.stop());
+  const post = async body => {
+    const r = await fetch(`http://127.0.0.1:${port}/api/trails`, { method: 'POST', headers: { 'X-Stroll-Token': server.token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return [r.status, await r.json()];
+  };
+  assert.deepEqual(await post({ title: 'Tickets', cwd: '/w' }), [200, { id: 't1', title: 'Tickets', cwd: '/w' }]);
+  assert.equal((await post({ title: '  ' }))[0], 400);
+});
