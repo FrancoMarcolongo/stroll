@@ -4,8 +4,9 @@ const { writePrivate } = require('./config');
 
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Notification', 'Stop', 'SessionEnd'];
 // PreToolUse only for tools that stop and wait on the user, so the dot can turn yellow, and for
-// subagents, so Stroll knows how many are out while they work.
-const MATCHERS = { PreToolUse: 'AskUserQuestion|ExitPlanMode|Task|Agent', PostToolUse: '*' };
+// subagents, so Stroll knows how many are out while they work. A pattern catches ExitPlanMode
+// without naming it: a hook that names it makes Claude Code turn off its plan sidebar.
+const MATCHERS = { PreToolUse: '^(AskUserQuestion|ExitPlan.*|Task|Agent)$', PostToolUse: '*' };
 // PostToolUse payloads carry the tool's whole output, which Stroll never reads; only the
 // head (tool name and input) is sent.
 const BODY_CAP = { PostToolUse: 16 * 1024 };

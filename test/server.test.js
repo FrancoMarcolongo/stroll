@@ -2,7 +2,10 @@
 // routes, on a throwaway Server with stand-in handlers.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Server } = require('../src/main/server');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { Server, writeHookSettings } = require('../src/main/server');
 
 test('server: workflow and session routes', async t => {
   const calls = [];
@@ -43,4 +46,13 @@ test('server: trail create route', async t => {
   };
   assert.deepEqual(await post({ title: 'Tickets', cwd: '/w' }), [200, { id: 't1', title: 'Tickets', cwd: '/w' }]);
   assert.equal((await post({ title: '  ' }))[0], 400);
+});
+
+test('hooks: a finished plan is caught without naming its tool, which would turn off the plan sidebar', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stroll-test-')), 'hooks.json');
+  writeHookSettings(file);
+  const { matcher } = JSON.parse(fs.readFileSync(file, 'utf8')).hooks.PreToolUse[0];
+  assert.ok(!matcher.includes('ExitPlanMode'));
+  const caught = ['ExitPlanMode', 'AskUserQuestion', 'Task', 'Agent', 'TaskStop', 'ExitWorktree', 'Bash'].filter(t => new RegExp(matcher).test(t));
+  assert.deepEqual(caught, ['ExitPlanMode', 'AskUserQuestion', 'Task', 'Agent']);
 });

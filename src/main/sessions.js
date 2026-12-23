@@ -19,6 +19,10 @@ const INTERRUPT_SETTLE_MS = 2500;
 const TRUST_WINDOW_MS = 30000;
 const TRUST_QUIET_MS = 700;
 
+const PLAN_READY = 'Plan ready for your approval';
+// Where Claude Code has Claude write a plan for its sidebar.
+const SIDEBAR_PLAN = /-drafts\/plan-for-review\.md$/;
+
 const oneLine = s => (s ? String(s).replace(/\s+/g, ' ').trim().slice(0, 200) : '');
 
 // Tools that send a subagent out; the session counts them from start to finish.
@@ -357,7 +361,7 @@ class Sessions extends EventEmitter {
           break;
         }
         const prompt = oneLine(raw);
-        const patch = { status: 'working', unseen: false, lastActivityAt: at, lastTurnAt: at, preview: prompt ? `› ${prompt}` : s.preview, activity: 'think', subagents: 0 };
+        const patch = { status: 'working', unseen: false, lastActivityAt: at, lastTurnAt: at, preview: prompt ? `› ${prompt}` : s.preview, activity: 'think', subagents: 0, planWritten: false };
         if (!s.title && prompt) patch.title = prompt.slice(0, 80);
         this.store.patchSession(id, patch);
         break;
@@ -370,7 +374,7 @@ class Sessions extends EventEmitter {
           break;
         }
         const question = payload.tool_name === 'ExitPlanMode'
-          ? 'Plan ready for your approval'
+          ? PLAN_READY
           : oneLine(payload.tool_input?.questions?.[0]?.question) || 'Claude has a question for you';
         this.store.patchSession(id, { status: 'waiting', preview: question, lastActivityAt: at, lastTurnAt: at });
         this.emit('attention', id, question, 'needsYou');
@@ -379,6 +383,7 @@ class Sessions extends EventEmitter {
       case 'PostToolUse': {
         const step = `${payload.tool_name || 'Tool'} ${summarizeInput(payload.tool_input)}`.trim();
         const patch = { status: 'working', preview: step.slice(0, 160), lastActivityAt: at, activity: activityOf(payload.tool_name) };
+        if (['Write', 'Edit'].includes(payload.tool_name) && SIDEBAR_PLAN.test(payload.tool_input?.file_path || '')) patch.planWritten = true;
         if (SUBAGENT_TOOLS.includes(payload.tool_name)) patch.subagents = Math.max(0, (s.subagents || 0) - 1);
         this.store.patchSession(id, patch);
         break;
@@ -394,6 +399,12 @@ class Sessions extends EventEmitter {
       }
       case 'Stop': {
         this.syncBackground(id);
+        // A plan in the sidebar doesn't stop to ask: the turn just ends, with the plan waiting.
+        if (s.planWritten) {
+          this.store.patchSession(id, { status: 'waiting', preview: PLAN_READY, lastActivityAt: at, lastTurnAt: at, finishedAt: at, subagents: 0, planWritten: false });
+          this.emit('attention', id, PLAN_READY, 'needsYou');
+          break;
+        }
         const text = payload.last_assistant_message || lastAssistantText(payload.transcript_path || s.transcriptPath);
         const preview = previewFromText(text);
         // A subagent that never reported back is over when the turn is.
