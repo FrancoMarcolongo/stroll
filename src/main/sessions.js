@@ -2,7 +2,6 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const pty = require('node-pty');
 const { EventEmitter } = require('events');
 const { childEnv } = require('./config');
 const { summarizeInput, activityOf } = require('./runs');
@@ -10,9 +9,9 @@ const { transcriptFor } = require('./recent');
 const { BackgroundTracker, endedIds } = require('./background');
 const { words } = require('./store');
 const { refsNote } = require('./files');
+const { Scrollback } = require('./scrollback');
 const { previewFromText, lastAssistantText, lastMessageAt } = require('./transcript');
 
-const BUFFER_LIMIT = 2 * 1024 * 1024; // chars of scrollback kept for replay when a view (re)attaches
 const QUICK_EXIT_MS = 6000;
 const SILENT_WORKING_MS = 12000; // Claude's TUI animates while it works; this long without output means it isn't
 const INTERRUPT_SETTLE_MS = 2500;
@@ -49,6 +48,8 @@ function watchTrustPrompt(entry, data) {
     tr.timer = setTimeout(() => { tr.moved = true; tr.tries += 1; tr.text = ''; send('\x1b[B'); }, TRUST_QUIET_MS);
   }
 }
+
+const newTrust = () => ({ text: '', moved: false, tries: 0, timer: null });
 
 const THIN_NOTES_WORDS = 15;
 
@@ -97,34 +98,32 @@ function sessionContext(trail, todos, longWords, refs = '') {
   ].filter(Boolean).join('\n\n');
 }
 
-// Private terminal modes (bracketed paste, focus reporting, cursor…) set by the TUI. The
-// replay buffer only keeps the tail of a long session, so these are re-applied on replay.
-const MODE_RE = /\x1b\[\?([\d;]+)([hl])/g;
-const NO_REPLAY_MODES = new Set(['47', '1047', '1049']); // alternate screen would hide the replay
-
-// Live Claude Code sessions, each a real `claude` process in a PTY. Status comes from Claude
-// Code hooks (see hook-settings.json) that report back to Stroll's local server.
+// Live Claude Code sessions, each a real `claude` process in a PTY that belongs to the keeper
+// (keeper.js), so it outlives a restart of Stroll. Status comes from Claude Code hooks (see
+// hook-settings.json), which arrive through the keeper.
 class Sessions extends EventEmitter {
-  constructor({ store, config, paths, server }) {
+  constructor({ store, config, paths, keeper }) {
     super();
     this.store = store;
     this.config = config;
     this.paths = paths;
-    this.server = server;
-    this.live = new Map(); // id -> { proc, chunks, size, seq, modes, startedAt, lastDataAt, lastHookAt, gotHook }
+    this.keeper = keeper;
+    this.live = new Map(); // id -> { proc, scroll, cols, rows, startedAt, lastDataAt, lastHookAt, gotHook, bg }
     this.watchdog = setInterval(() => this.settleSilentSessions(), 4000);
   }
 
   isLive(id) { return this.live.has(id); }
 
   // trailId: undefined keeps the session's trail (or takes its to-dos'); null means none.
-  create({ cwd, title, todoIds = [], trailId, resumeId = null, firstMessage = null, workflowId = null, cols = 120, rows = 34 }) {
+  // Resolves to the session's id once Claude Code runs. If it can't start, nothing changes.
+  async create({ cwd, title, todoIds = [], trailId, resumeId = null, firstMessage = null, workflowId = null, cols = 120, rows = 34 }) {
     if (!this.config.claudePath) {
       throw new Error('Claude Code (`claude`) was not found on your PATH. Install it from https://claude.com/claude-code, then restart Stroll.');
     }
     const id = resumeId || crypto.randomUUID();
-    if (this.live.has(id)) return id;
+    if (this.live.has(id)) { await this.live.get(id).proc.ready; return id; }
     const existing = this.store.session(id);
+    const before = existing && { ...existing };
     const wasRestorable = Boolean(existing?.restorable);
     const allTodoIds = Array.from(new Set([...(existing?.todoIds || []), ...todoIds]));
     const todos = allTodoIds.map(t => this.store.todo(t)).filter(Boolean);
@@ -134,9 +133,9 @@ class Sessions extends EventEmitter {
       : existing && existing.trailId !== undefined ? existing.trailId
         : (this.store.run(id)?.trailId || todos.map(t => t.trailId).find(Boolean));
     const trail = this.store.trail(wantedTrail) || null;
-    const dir = cwd && fs.existsSync(cwd) ? cwd
+    const dir = path.resolve(cwd && fs.existsSync(cwd) ? cwd
       : existing?.cwd && fs.existsSync(existing.cwd) ? existing.cwd
-        : trail?.cwd && fs.existsSync(trail.cwd) ? trail.cwd : this.config.defaultCwd;
+        : trail?.cwd && fs.existsSync(trail.cwd) ? trail.cwd : this.config.defaultCwd); // the keeper runs elsewhere
 
     // After /clear (or /resume inside the TUI) Claude continues under a new session id; resume
     // that one. A session that never got a message has no transcript and starts fresh instead.
@@ -157,32 +156,9 @@ class Sessions extends EventEmitter {
     if (context) args.push('--append-system-prompt', context);
     if (firstMessage && firstMessage.trim()) args.push('--', firstMessage.trim());
 
-    let proc;
-    try {
-      proc = pty.spawn(this.config.claudePath, args, {
-        name: 'xterm-256color',
-        cols, rows, cwd: dir,
-        env: childEnv(this.config, {
-          TERM: 'xterm-256color',
-          COLORTERM: 'truecolor',
-          // xterm.js renders OSC 8 hyperlinks, but Claude can't detect that from TERM alone.
-          FORCE_HYPERLINK: '1',
-          STROLL_SESSION: id,
-          STROLL_PORT: String(this.server.port),
-          STROLL_TOKEN: this.server.token,
-        }),
-      });
-    } catch (e) {
-      throw new Error(`Couldn't start Claude Code: ${e.message}`);
-    }
-    const now = Date.now();
-    const entry = { proc, cols, rows, chunks: [], size: 0, seq: 0, modes: new Map(), startedAt: now, lastDataAt: now, lastHookAt: 0, gotHook: false, bg: new BackgroundTracker() };
-    // Claude Code never remembers trust for the home folder ("home trust is session-only"), so
-    // every session there, resumed ones too, opens on its trust prompt. Answer
-    // it: in HOME, the folder's project settings are the user's own settings.
-    if (path.resolve(dir) === os.homedir()) entry.trust = { text: '', moved: false, tries: 0, timer: null };
-    this.live.set(id, entry);
-
+    // Everything that starting it changes is saved before Claude runs, so a crash can't lose the
+    // session or start a scheduled to-do twice, and is undone if it can't start.
+    const todosBefore = todos.map(t => ({ t, sessionIds: [...t.sessionIds], startAt: t.startAt }));
     this.store.upsertSession({
       id,
       claudeSessionId: resumable || id,
@@ -192,6 +168,7 @@ class Sessions extends EventEmitter {
       status: 'starting',
       statusDetail: null,
       background: [],
+      backgroundFrom: null, // not this process's transcript yet
       unseen: false,
       restorable: false,
       lastActivityAt: new Date().toISOString(),
@@ -201,25 +178,81 @@ class Sessions extends EventEmitter {
       workflowId: workflowId || existing?.workflowId || null,
     });
     for (const t of allTodoIds) this.store.linkSession(id, t, false);
+    // Started before its time, or at it: it doesn't start again.
+    for (const t of todoIds) if (this.store.todo(t)?.startAt) this.store.setTodoStart(t, { startAt: null });
     this.store.rememberDir(dir);
-
-    proc.onData(data => {
-      entry.seq += 1;
-      entry.lastDataAt = Date.now();
-      entry.chunks.push(data);
-      entry.size += data.length;
-      while (entry.size > BUFFER_LIMIT && entry.chunks.length > 1) entry.size -= entry.chunks.shift().length;
-      for (const m of data.matchAll(MODE_RE)) for (const n of m[1].split(';')) entry.modes.set(n, m[2]);
-      if (entry.trust) watchTrustPrompt(entry, data);
-      this.emit('data', id, entry.seq, data);
-    });
-    proc.onExit(({ exitCode }) => {
+    try {
+      this.store.flush();
+      const proc = this.keeper.spawn(id, this.config.claudePath, args, {
+        cols, rows, cwd: dir,
+        env: childEnv(this.config, {
+          TERM: 'xterm-256color',
+          COLORTERM: 'truecolor',
+          // xterm.js renders OSC 8 hyperlinks, but Claude can't detect that from TERM alone.
+          FORCE_HYPERLINK: '1',
+          STROLL_SESSION: id,
+          STROLL_PORT: String(this.keeper.port),
+          STROLL_TOKEN: this.keeper.token,
+        }),
+      });
+      const entry = this.track(id, proc, { cols, rows, wasRestorable });
+      // Claude Code never remembers trust for the home folder ("home trust is session-only"), so
+      // every session there, resumed ones too, opens on its trust prompt. Answer
+      // it: in HOME, the folder's project settings are the user's own settings.
+      if (dir === os.homedir()) entry.trust = newTrust();
+      await proc.ready;
+    } catch (e) {
       this.live.delete(id);
+      if (before) this.store.patchSession(id, before); else this.store.forgetSession(id);
+      for (const { t, ...was } of todosBefore) Object.assign(t, was);
+      throw new Error(`Couldn't start Claude Code: ${e.message}`);
+    }
+    return id;
+  }
+
+  // At start: takes back the sessions the keeper kept running. The rest of the ones that were
+  // open are gone; they're remembered so they can be resumed in one go.
+  adopt(kept) {
+    const running = new Set(kept.map(k => k.id));
+    for (const s of this.store.state.sessions) {
+      if (s.live && !running.has(s.id)) this.store.patchSession(s.id, { live: false, status: 'closed', background: [], restorable: true });
+    }
+    for (const k of kept) {
+      const proc = this.keeper.adopt(k.id);
+      const s = this.store.session(k.id);
+      if (!s) { proc.kill(); continue; } // nothing would show it
+      const entry = this.track(k.id, proc, { cols: k.cols, rows: k.rows, scroll: new Scrollback(k), gotHook: true });
+      if (Number.isFinite(s.backgroundFrom)) entry.bg.resume(s.transcriptPath, s.backgroundFrom);
+      this.store.patchSession(k.id, { live: true, background: entry.bg.list(), restorable: false });
+      // It may be at the trust prompt still, maybe with "Yes" selected already.
+      if (s.status === 'starting' && s.cwd === os.homedir()) {
+        entry.trust = { ...newTrust(), moved: true };
+        watchTrustPrompt(entry, entry.scroll.text());
+      }
+    }
+  }
+
+  // Follows a session's process until it ends.
+  track(id, proc, { cols, rows, scroll = new Scrollback(), gotHook = false, wasRestorable = false }) {
+    const now = Date.now();
+    const entry = { proc, cols, rows, scroll, startedAt: now, lastDataAt: now, lastHookAt: 0, gotHook, bg: new BackgroundTracker() };
+    this.live.set(id, entry);
+    proc.onData(data => {
+      entry.lastDataAt = Date.now();
+      entry.scroll.push(data);
+      if (entry.trust) watchTrustPrompt(entry, data);
+      this.emit('data', id, entry.scroll.seq, data);
+    });
+    proc.onExit(({ exitCode, lost }) => {
+      if (!this.live.delete(id)) return; // it never started: create() says so
       if (entry.trust) clearTimeout(entry.trust.timer);
       let detail = null;
+      if (lost) {
+        detail = 'The process that keeps sessions running stopped';
+        this.store.patchSession(id, { restorable: true });
       // Died before Claude Code even started (bad flags, auth, missing node…): say why.
-      if (!entry.gotHook && Date.now() - entry.startedAt < QUICK_EXIT_MS) {
-        const tail = stripAnsi(entry.chunks.join('')).split('\n').map(l => l.trim()).filter(Boolean).slice(-3).join(' · ');
+      } else if (!entry.gotHook && Date.now() - entry.startedAt < QUICK_EXIT_MS) {
+        const tail = stripAnsi(entry.scroll.text()).split('\n').map(l => l.trim()).filter(Boolean).slice(-3).join(' · ');
         detail = `Claude Code exited right away (code ${exitCode})${tail ? `: ${tail.slice(0, 300)}` : ''}`;
         // One that was waiting to be resumed after a restart stays on that list.
         if (wasRestorable) this.store.patchSession(id, { restorable: true });
@@ -230,7 +263,7 @@ class Sessions extends EventEmitter {
       this.store.patchSession(id, { live: false, status: 'closed', statusDetail: detail, background: [] });
       this.emit('exit', id, exitCode);
     });
-    return id;
+    return entry;
   }
 
   // `tail`: only about that many chars from the end (whole chunks), for a view that can't take
@@ -238,14 +271,7 @@ class Sessions extends EventEmitter {
   buffer(id, tail = 0) {
     const e = this.live.get(id);
     if (!e) return { data: '', seq: 0, modes: '' };
-    const modes = [...e.modes].filter(([n]) => !NO_REPLAY_MODES.has(n)).map(([n, v]) => `\x1b[?${n}${v}`).join('');
-    let chunks = e.chunks;
-    if (tail > 0) {
-      let from = chunks.length;
-      for (let size = 0; from > 0 && size < tail; from -= 1) size += chunks[from - 1].length;
-      chunks = chunks.slice(from);
-    }
-    return { data: chunks.join(''), seq: e.seq, modes, cols: e.cols, rows: e.rows };
+    return { data: e.scroll.text(tail), seq: e.scroll.seq, modes: e.scroll.modeText(), cols: e.cols, rows: e.rows };
   }
 
   write(id, data) { this.live.get(id)?.proc.write(data); }
@@ -257,7 +283,7 @@ class Sessions extends EventEmitter {
     const e = this.live.get(id);
     if (!e) throw new Error('That session isn’t running');
     const body = String(text || '').replace(/\x1b/g, '').replace(/\r\n?/g, '\n');
-    e.proc.write(e.modes.get('2004') === 'h' ? `\x1b[200~${body}\x1b[201~` : body.replace(/\s*\n\s*/g, ' '));
+    e.proc.write(e.scroll.modes.get('2004') === 'h' ? `\x1b[200~${body}\x1b[201~` : body.replace(/\s*\n\s*/g, ' '));
     if (submit) setTimeout(() => { if (this.live.get(id) === e) e.proc.write('\r'); }, 150);
   }
 
@@ -266,7 +292,7 @@ class Sessions extends EventEmitter {
   resize(id, cols, rows) {
     const e = this.live.get(id);
     if (!e || !(cols > 0 && rows > 0)) return;
-    try { e.proc.resize(cols, rows); } catch (_) { return; /* process gone */ }
+    e.proc.resize(cols, rows);
     if (e.cols === cols && e.rows === rows) return;
     e.cols = cols;
     e.rows = rows;
@@ -275,9 +301,13 @@ class Sessions extends EventEmitter {
 
   kill(id) { this.live.get(id)?.proc.kill(); }
 
-  killAll() { for (const e of this.live.values()) { try { e.proc.kill(); } catch (_) { /* ignore */ } } }
-
-  stop() { clearInterval(this.watchdog); }
+  // Stroll is going away, with everything saved: ends the sessions, or with `keep` leaves them for its next start.
+  // Either way they stay `live` in the saved state, which is how that start knows them.
+  stop({ keep = false } = {}) {
+    clearInterval(this.watchdog);
+    if (!keep) { this.keeper.stop(); return; }
+    this.keeper.detach();
+  }
 
   // Working, or running something in the background: quitting would stop it.
   busyCount() {
@@ -324,18 +354,22 @@ class Sessions extends EventEmitter {
 
   // Claude Code hook event → session status and one-line preview.
   // `unseen` marks a finished turn the user hasn't looked at yet; main.js clears it on view.
-  handleHook(id, event, payload = {}) {
+  // It can be from a while ago, if Stroll was closed: `at` is when it happened, and
+  // `transcriptSize` how long the transcript was when the session started.
+  handleHook(id, event, payload = {}, { at = new Date().toISOString(), transcriptSize } = {}) {
     const s = this.store.session(id);
     if (!s) return;
     const e = this.live.get(id);
     if (e) { e.lastHookAt = Date.now(); e.gotHook = true; }
-    const at = new Date().toISOString();
     switch (event) {
       case 'SessionStart': {
         const transcriptPath = payload.transcript_path || s.transcriptPath;
         const patch = { transcriptPath, lastActivityAt: at, subagents: 0 };
         if (payload.session_id) patch.claudeSessionId = payload.session_id;
-        if (e && e.bg.follow(transcriptPath)) patch.background = [];
+        if (e) {
+          if (e.bg.follow(transcriptPath, transcriptSize)) patch.background = [];
+          patch.backgroundFrom = e.bg.from;
+        }
         // A compaction happens mid-turn: Claude is still working.
         if (payload.source !== 'compact') patch.status = 'idle';
         if (payload.source === 'resume') patch.preview = previewFromText(lastAssistantText(transcriptPath)) || s.preview || null;

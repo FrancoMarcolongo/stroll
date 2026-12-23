@@ -74,8 +74,9 @@ function readBody(req, max = 5e6) {
 
 const sameToken = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-// Local-only HTTP endpoint: Claude Code hooks report session status here, and the stroll
-// MCP server reads/writes to-dos through here so the app stays the only writer of state.
+// Local-only HTTP endpoint: the stroll MCP server reads/writes to-dos through here so the app
+// stays the only writer of state. Sessions reach it, and send their hooks, through the keeper
+// (keeper.js), whose port outlives this one.
 class Server {
   constructor() {
     this.token = crypto.randomBytes(24).toString('hex');
@@ -105,10 +106,6 @@ class Server {
     const h = this.handlers;
     const body = async () => { try { return JSON.parse((await readBody(req)) || '{}'); } catch (_) { return {}; } };
 
-    if (req.method === 'POST' && parts[0] === 'hook' && parts.length === 3) {
-      h.onHook(parts[1], parts[2], parseLoose(await readBody(req)));
-      return json(200, { ok: true });
-    }
     if (parts[0] !== 'api') return json(404, { error: 'not found' });
 
     if (parts[1] === 'todos' && parts.length === 2) {
@@ -152,7 +149,7 @@ class Server {
     if (parts[1] === 'runs' && req.method === 'GET') return json(200, h.listRuns(url.searchParams.get('status')));
     if (parts[1] === 'sessions' && parts.length === 2 && req.method === 'GET') return json(200, h.listSessions());
     if (parts[1] === 'sessions' && parts.length === 2 && req.method === 'POST') {
-      const r = h.startSession(await body());
+      const r = await h.startSession(await body());
       return r.error ? json(400, r) : json(200, r);
     }
     if (parts[1] === 'sessions' && parts.length === 4 && parts[3] === 'stop' && req.method === 'POST') {
@@ -171,4 +168,4 @@ class Server {
   stop() { this.http?.close(); }
 }
 
-module.exports = { Server, writeHookSettings, writeMcpConfig, parseLoose };
+module.exports = { Server, writeHookSettings, writeMcpConfig, parseLoose, readBody, sameToken };

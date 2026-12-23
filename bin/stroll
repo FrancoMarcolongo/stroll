@@ -14,7 +14,7 @@ DATA=${STROLL_HOME:-$HOME/.stroll}
 
 if [[ "$1" == "update" ]]; then
   git -C "$DIR" pull --ff-only && (cd "$DIR" && npm install --no-audit --no-fund) \
-    && echo "Updated. Quit and reopen Stroll to use the new version."
+    && echo "Updated. Choose Restart Stroll in the app menu to use the new version."
   exit $?
 fi
 

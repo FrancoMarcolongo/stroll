@@ -36,7 +36,9 @@ Stroll runs from this checkout on purpose: an unsigned packaged `.app` would be 
 
 Stroll checks for new versions on its own and shows **Update available**; one click pulls and restarts. From a terminal: `stroll update`.
 
-Restarting ends open sessions. When Stroll comes back, it reopens them with their conversations, so they're back on the computer and the phone (**Settings › General › Reopen sessions when Stroll starts**). With that off, or for one that can't start, the Overview lists them under **Open when Stroll quit**: resume one, a trail's or all, or dismiss them. The phone has the same list.
+Updating, or **Restart Stroll** in the app menu, leaves open sessions running: they belong to a small process of their own, and Stroll picks them up where they are. If Stroll crashes, they wait ten minutes for it to come back. Background runs stop on a restart.
+
+Quitting ends open sessions. When Stroll starts again, it reopens them with their conversations, so they're back on the computer and the phone (**Settings › General › Reopen sessions when Stroll starts**). With that off, or for one that can't start, the Overview lists them under **Open when Stroll quit**: resume one, a trail's or all, or dismiss them. The phone has the same list.
 
 After an update, Stroll shows what changed, once. **Settings › Updates › What's new** shows it again; it's [CHANGELOG.md](CHANGELOG.md).
 
@@ -186,7 +188,7 @@ Debug variables (with `STROLL_HOME`):
 
 | Path | Contents |
 | --- | --- |
-| `src/main/` | Electron main process: sessions (PTYs), runs and their approvals, the local hook/API server, state, config |
+| `src/main/` | Electron main process: sessions, the keeper (`keeper.js`, the process their PTYs belong to), runs and their approvals, the local hook/API server, state, config |
 | `src/renderer/` | The UI (vanilla JS and xterm.js) |
 | `src/mcp/stroll-mcp.js` | The `stroll` MCP server: to-do tools for sessions, the permission prompt for runs |
 | `src/shared/channel.js` | The encrypted channel between the app and a paired phone, the same file on both ends |
