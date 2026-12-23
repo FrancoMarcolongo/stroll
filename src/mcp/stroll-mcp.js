@@ -104,6 +104,17 @@ function registerSessionTools() {
     try { return text(await api('GET', '/api/trails')); } catch (e) { return fail(e); }
   });
 
+  server.registerTool('trail_create', {
+    description: "Create a new trail in Stroll, like its New trail button. Only when the user asked for it. Returns its id: pass it as trail_id to todo_add and session_start to put work on it. This session stays where it is.",
+    inputSchema: {
+      title: z.string().min(1),
+      notes: z.string().optional().describe('Starting notes: the goal, scope, constraints'),
+      cwd: z.string().optional().describe('Working directory for its sessions'),
+    },
+  }, async ({ title, notes, cwd }) => {
+    try { return text(await api('POST', '/api/trails', { title, notes: notes || '', cwd: cwd || null })); } catch (e) { return fail(e); }
+  });
+
   server.registerTool('trail_get', {
     description: "Get a trail's current notes and its to-dos, workflows, sessions and background runs (with their results). Defaults to this session's trail.",
     inputSchema: { trail_id: z.string().optional() },

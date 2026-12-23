@@ -14,7 +14,7 @@ DATA=${STROLL_HOME:-$HOME/.stroll}
 
 if [[ "$1" == "update" ]]; then
   git -C "$DIR" pull --ff-only && (cd "$DIR" && npm install --no-audit --no-fund) \
-    && echo "Updated. Quit and reopen Stroll to use the new version."
+    && echo "Updated. Choose Restart Stroll in the app menu to use the new version."
   exit $?
 fi
 
@@ -22,5 +22,9 @@ mkdir -p "$DATA" && chmod 700 "$DATA"
 LOG="$DATA/stroll.log"
 # Keep the log from growing forever.
 if [[ -f "$LOG" && $(wc -c < "$LOG") -gt 5000000 ]]; then mv -f "$LOG" "$LOG.1"; fi
-nohup "$DIR/node_modules/.bin/electron" "$DIR" >> "$LOG" 2>&1 &
+# Run the Electron binary itself on macOS: node_modules/.bin/electron is a `#!/usr/bin/env node`
+# script, and an app opened from the Dock or Finder may not have node on its PATH (fnm, nvm).
+ELECTRON="$DIR/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+[[ -x "$ELECTRON" ]] || ELECTRON="$DIR/node_modules/.bin/electron"
+nohup "$ELECTRON" "$DIR" >> "$LOG" 2>&1 &
 disown

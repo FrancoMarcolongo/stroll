@@ -17,12 +17,13 @@ const { Store, words, quotedLines } = require('./store');
 const { condenseNotes, killAll: killCondenses } = require('./condense');
 const { cleanWriteDirs } = require('./writable');
 const { Remote, notifyMode, phonesWanted } = require('./remote');
+const { KeeperClient } = require('./keeper-client');
 const { Sessions } = require('./sessions');
 const { lastAssistantText } = require('./transcript');
 const { whereabouts } = require('./whereabouts');
 const { Runs } = require('./runs');
 const { Approvals } = require('./approvals');
-const { Server, writeHookSettings, writeMcpConfig } = require('./server');
+const { Server, writeHookSettings, writeMcpConfig, parseLoose } = require('./server');
 const { recentSessions, firstPrompt, runningElsewhere } = require('./recent');
 const { parseFields, renderTemplate, dueSlot, nextSlot, validSchedule, sessionWorkflowPatch } = require('./workflows');
 const { parseChangelog, cmpVersion, unseenSections } = require('./changelog');
@@ -36,11 +37,14 @@ app.setName('Stroll');
 if (process.env.STROLL_HOME) app.setPath('userData', path.join(process.env.STROLL_HOME, 'electron-profile'));
 
 let win = null;
-let config; let store; let sessions; let runs; let server; let approvals; let remote;
+let config; let store; let sessions; let runs; let server; let keeper; let approvals; let remote;
 let focusView = null; // what the user is looking at: { type, id }
 let pendingNav = null; // a view to open once a (re)created window has loaded
 let updateInfo = null;
 let quitting = false;
+let booted = false;
+let connecting = null; // to the keeper
+let restarting = false; // quitting to start again: sessions keep running
 const shownNotifications = new Set(); // macOS drops click events of notifications that get garbage-collected
 const lastNotified = new Map();
 
@@ -178,8 +182,8 @@ function todoStartDir(t) {
   return dir;
 }
 
-// A to-do started by hand (Start, Hand off, from the phone or a session) before its time
-// doesn't start again at that time.
+// A to-do handed off before its time doesn't start again at that time (sessions.create does the
+// same for one started in a session).
 function clearTodoStarts(todoIds) {
   for (const id of todoIds || []) if (store.todo(id)?.startAt) store.setTodoStart(id, { startAt: null });
 }
@@ -217,7 +221,7 @@ function cleanTodoStart(patch = {}) {
 // Starts a to-do with its first message: a session, or a hand-off when it's set to run in
 // the background. Both take the to-do's trail, as Start and Hand off do. Its schedule and any
 // missed start are cleared once it has started, so a start that fails keeps them.
-function startTodo(id) {
+async function startTodo(id) {
   const t = store.todo(id);
   if (!t) throw new Error('That to-do no longer exists.');
   if (t.status !== 'open') throw new Error('That to-do is done.');
@@ -225,15 +229,15 @@ function startTodo(id) {
   const cwd = todoStartDir(t);
   const started = t.startMode === 'run'
     ? { type: 'run', id: startHandoff([id], { instructions: message, cwd, allowAll: t.startAllowAll }) }
-    : { type: 'session', id: sessions.create({ cwd, title: t.title, todoIds: [id], firstMessage: message || null }) };
+    : { type: 'session', id: await sessions.create({ cwd, title: t.title, todoIds: [id], firstMessage: message || null }) };
   store.setTodoStart(id, { startAt: null, startMissed: null, startError: null });
   return started;
 }
 
 // Same rule as workflows: a start missed while Stroll was closed is reported, never run late.
-function checkTodoStarts() {
+async function checkTodoStarts() {
   const nowMs = Date.now();
-  for (const t of store.state.todos) {
+  for (const t of [...store.state.todos]) {
     if (t.status !== 'open' || !t.startAt) continue;
     const atMs = Date.parse(t.startAt);
     if (!(atMs <= nowMs)) continue;
@@ -245,7 +249,7 @@ function checkTodoStarts() {
       continue;
     }
     try {
-      const started = startTodo(t.id);
+      const started = await startTodo(t.id);
       if (started.type === 'session') scheduledStarts.set(started.id, { todoId: t.id, at });
       notify(`Started: ${t.title}`, started.type === 'run' ? 'Handed off to a background run.' : 'Its session is open.', started);
     } catch (e) {
@@ -343,7 +347,7 @@ function workflowRunContext(text, trail, cwd) {
 
 // Starts a workflow with the values from its start form, which are kept for next time. What it
 // starts goes on the workflow's trail, or on the one picked for this start (null: none).
-function startWorkflow(id, values = {}, { trailId } = {}) {
+async function startWorkflow(id, values = {}, { trailId } = {}) {
   const wf = store.workflow(id);
   if (!wf) throw new Error('That workflow no longer exists.');
   const vals = { ...wf.values, ...values };
@@ -356,7 +360,7 @@ function startWorkflow(id, values = {}, { trailId } = {}) {
   if (wf.mode === 'run') {
     return { type: 'run', id: runs.start({ prompt: text, cwd, title, workflowId: id, allowAll: wf.runAllowAll, trailId: trail?.id || null, context: workflowRunContext(text, trail, cwd), writeDirs: wf.writeDirs || [] }) };
   }
-  return { type: 'session', id: sessions.create({ cwd, title, firstMessage: text, workflowId: id, trailId: trail?.id || null }) };
+  return { type: 'session', id: await sessions.create({ cwd, title, firstMessage: text, workflowId: id, trailId: trail?.id || null }) };
 }
 
 // The read-only half as a background run, to continue in a session once it's ready.
@@ -494,9 +498,28 @@ async function applyUpdate() {
       (err, _o, stderr) => resolve({ ok: !err, err: String(stderr || err?.message || '') }));
   });
   if (!install.ok) return { ok: false, error: `npm install failed: ${install.err.slice(-400)}` };
+  relaunch(); // the user already agreed to it stopping background runs
+  return { ok: true };
+}
+
+// The menu's Restart Stroll. Sessions keep running in the keeper; background runs would stop.
+function restart() {
+  const running = runs.busyCount();
+  if (running) {
+    const choice = dialog.showMessageBoxSync(win || undefined, {
+      type: 'warning', buttons: ['Restart', 'Cancel'], defaultId: 1, cancelId: 1,
+      message: 'Restart Stroll?', detail: `${running} background run${running === 1 ? ' is' : 's are'} running and will stop. Open sessions keep running.`,
+    });
+    if (choice !== 0) return;
+  }
+  relaunch();
+}
+
+function relaunch() {
+  quitting = true;
+  restarting = true;
   app.relaunch();
   app.quit();
-  return { ok: true };
 }
 
 // ---------- window ----------
@@ -538,12 +561,12 @@ function createWindow() {
   if (process.env.STROLL_DEBUG_OPEN) {
     // Debug aid: "session:<cwd>" starts a session there, "todo-session:<n>" one for the n-th
     // to-do, "run:<id>" / "todo:<id>" opens that view.
-    wc.once('did-finish-load', () => setTimeout(() => {
+    wc.once('did-finish-load', () => setTimeout(async () => {
       const [type, arg] = process.env.STROLL_DEBUG_OPEN.split(/:(.*)/s);
-      if (type === 'session') send('ui:navigate', { type: 'session', id: sessions.create({ cwd: arg, title: 'debug session' }) });
+      if (type === 'session') send('ui:navigate', { type: 'session', id: await sessions.create({ cwd: arg, title: 'debug session' }) });
       else if (type === 'todo-session') {
         const t = store.state.todos[Number(arg) || 0];
-        sessions.create({ cwd: config.defaultCwd, title: t.title, todoIds: [t.id] });
+        await sessions.create({ cwd: config.defaultCwd, title: t.title, todoIds: [t.id] });
       } else send('ui:navigate', { type, id: arg });
     }, 500));
   }
@@ -567,7 +590,11 @@ function createWindow() {
 }
 
 function showWindow(view) {
-  if (!win) { pendingNav = view || null; createWindow(); return; }
+  if (!win) {
+    pendingNav = view || null;
+    if (booted) createWindow(); // starting up opens it otherwise
+    return;
+  }
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -587,6 +614,7 @@ function buildMenu() {
           { role: 'services' }, { type: 'separator' },
           { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
         ] : []),
+        { label: 'Restart Stroll', click: () => restart() },
         { role: 'quit' },
       ],
     },
@@ -690,11 +718,7 @@ function registerIpc() {
   });
   handle('session:setTrail', (id, trailId) => store.setSessionTrail(id, trailId || null));
 
-  handle('session:create', opts => {
-    const id = sessions.create(opts);
-    clearTodoStarts(opts?.todoIds);
-    return id;
-  });
+  handle('session:create', opts => sessions.create(opts));
   handle('session:buffer', (id, tail) => sessions.buffer(id, tail));
   handle('session:kill', id => sessions.kill(id));
   handle('session:forget', id => { sessions.kill(id); store.forgetSession(id); });
@@ -844,11 +868,28 @@ function openLink(url) {
 
 // The sessions that were open when Stroll quit, started again (Settings › General). One that
 // can't start stays on the Overview's list, to resume by hand.
-function reopenSessions() {
+async function reopenSessions() {
   if (config.sessions?.reopenOnStart === false) return;
-  for (const s of store.state.sessions.filter(x => x.restorable)) {
-    try { sessions.create({ resumeId: s.id, title: s.title, cwd: s.cwd }); } catch (e) { console.error(`[stroll] couldn't reopen "${s.title}":`, e.message); }
+  await Promise.all(store.state.sessions.filter(x => x.restorable).map(s => sessions.create({ resumeId: s.id, title: s.title, cwd: s.cwd })
+    .catch(e => console.error(`[stroll] couldn't reopen "${s.title}":`, e.message))));
+}
+
+// Connects to the process the sessions belong to, and takes back the ones it has. Sessions
+// reach Stroll through its port; runs, which belong to Stroll, use Stroll's own.
+function connectKeeper() {
+  connecting = takeBackSessions().finally(() => { connecting = null; });
+  return connecting;
+}
+
+async function takeBackSessions() {
+  let kept = [];
+  try {
+    kept = await keeper.connect();
+    writeMcpConfig(paths.mcpConfig, { serverScript: paths.mcpServer, port: keeper.port, token: keeper.token });
+  } finally {
+    sessions.adopt(kept);
   }
+  keeper.listen(server);
 }
 
 async function boot() {
@@ -859,7 +900,8 @@ async function boot() {
   // A new install starts with nothing to catch up on.
   if (store.fresh) store.state.lastSeenVersion = app.getVersion();
   server = new Server();
-  sessions = new Sessions({ store, config, paths, server });
+  keeper = new KeeperClient(paths.keeperSocket);
+  sessions = new Sessions({ store, config, paths, keeper });
   runs = new Runs({ store, config, paths });
   approvals = new Approvals({ store, config });
   approvals.on('requested', (run, a) => {
@@ -869,7 +911,6 @@ async function boot() {
   runs.deleteFiles(store.prune());
 
   await server.start({
-    onHook: (id, event, payload) => sessions.handleHook(id, event, payload),
     listTodos: status => store.state.todos.filter(t => status === 'all' || t.status === status),
     addTodo: body => store.addTodo(body),
     // A session can't move a to-do that is set to start on its own: where it starts is the
@@ -908,17 +949,20 @@ async function boot() {
       return r.error ? r : store.updateWorkflow(id, cleanWorkflow(r.patch));
     },
     // Same as the New session button; it shows up in the session list without taking focus.
-    startSession: ({ cwd, title, prompt, todoIds, trailId, sessionId } = {}) => {
+    startSession: async ({ cwd, title, prompt, todoIds, trailId, sessionId } = {}) => {
       const ids = (Array.isArray(todoIds) ? todoIds : []).filter(t => store.todo(t));
       const trail = trailId !== undefined ? trailId : (store.session(sessionId)?.trailId || undefined);
       try {
-        const id = sessions.create({ cwd: cwd || undefined, title: title || undefined, firstMessage: prompt || null, todoIds: ids, trailId: trail });
-        clearTodoStarts(ids);
+        const id = await sessions.create({ cwd: cwd || undefined, title: title || undefined, firstMessage: prompt || null, todoIds: ids, trailId: trail });
         return { id, title: store.session(id)?.title || title || null };
       } catch (e) { return { error: e.message }; }
     },
     listTrails: () => store.state.trails.filter(t => t.status === 'active')
       .map(t => ({ id: t.id, title: t.title, cwd: t.cwd, liveSessions: store.state.sessions.filter(x => x.trailId === t.id && x.live).length, openTodos: store.state.todos.filter(x => x.trailId === t.id && x.status === 'open').length })),
+    addTrail: ({ title, notes, cwd }) => {
+      const t = store.addTrail({ title, notes, cwd });
+      return { id: t.id, title: t.title, cwd: t.cwd };
+    },
     getTrail: (trailId, sessionId) => trailForApi(trailId, sessionId) || { error: trailId ? 'no such trail' : NO_TRAIL },
     suggestTrailNote: ({ trailId, sessionId, text, replaces }) => {
       const t = store.trail(trailId || store.session(sessionId)?.trailId);
@@ -939,7 +983,6 @@ async function boot() {
     },
   });
   writeHookSettings(paths.hookSettings);
-  writeMcpConfig(paths.mcpConfig, { serverScript: paths.mcpServer, port: server.port, token: server.token });
   writeMcpConfig(paths.mcpConfigRuns, { serverScript: paths.mcpServer, port: server.port, token: server.token, mode: 'runs' });
 
   let pendingState = null;
@@ -968,6 +1011,12 @@ async function boot() {
     if (s?.muted) return;
     notify(s?.title || 'Claude session', message, { type: 'session', id }, { kind, key: kind === 'finishedTurns' ? `turn:${id}` : null, desktop: !looking });
   });
+  keeper.on('hook', (id, event, body, about) => sessions.handleHook(id, event, parseLoose(body), about));
+  store.on('saved', () => keeper.ack());
+  keeper.on('lost', () => {
+    send('ui:error', 'The process that keeps sessions running stopped. Your sessions can be resumed from the Overview.');
+    connectKeeper().catch(e => send('ui:error', e.message));
+  });
   runs.on('event', (id, ev) => send('run:event', id, ev));
   runs.on('finished', id => {
     approvals.denyAllFor(id, 'The run ended.');
@@ -983,11 +1032,16 @@ async function boot() {
   remote = new Remote({ file: paths.remote, config, api: { invoke: invokeHandlers, send: sendHandlers, seen: markSeen, version: app.getVersion() } });
   remote.on('changed', status => send('remote:changed', status));
   remote.on('paired', device => notify('Phone paired', `${device.name} can now reach Stroll on this computer.`, { type: 'settings' }, { phones: false }));
-  remote.apply().catch(e => console.error('[stroll] phone access:', e.message));
   buildMenu();
-  // Before the window, so it opens with them back.
-  reopenSessions();
+  // The paired phones first: what sessions did while Stroll was closed is told to them too.
+  if (config.remote?.enabled) await remote.load().catch(e => console.error('[stroll] phone access:', e.message));
+  // Before the window, so it opens with them back: the ones still running, then the ones that ended.
+  await connectKeeper().catch(e => console.error('[stroll] keeper:', e.message));
+  await reopenSessions();
+  // After them, or a phone that was looking at one would find it empty.
+  remote.apply().catch(e => console.error('[stroll] phone access:', e.message));
   createWindow();
+  booted = true;
   updateBadge();
   importWorkflows();
   setInterval(() => { checkReminders(); checkWorkflows(); checkTodoStarts(); }, 30 * 1000);
@@ -1004,33 +1058,36 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(boot);
   app.on('second-instance', () => showWindow());
   app.on('activate', () => showWindow());
-  // Closing the window keeps sessions and runs alive; quitting ends them.
+  // Closing the window keeps sessions and runs alive; quitting ends them; restarting ends only runs.
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', e => {
+    // It couldn't end sessions it doesn't know about yet.
+    if (connecting) {
+      e.preventDefault();
+      connecting.catch(() => {}).then(() => app.quit());
+      return;
+    }
     if (!quitting) {
       const busy = sessions?.busyCount() || 0;
       const running = runs?.busyCount() || 0;
       if (busy || running) {
-        e.preventDefault();
         const what = [busy && `${busy} session${busy === 1 ? ' is' : 's are'} working`, running && `${running} background run${running === 1 ? ' is' : 's are'} running`].filter(Boolean).join(' and ');
         const choice = dialog.showMessageBoxSync(win || undefined, {
           type: 'warning', buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1,
           message: 'Quit Stroll?', detail: `${what}. Quitting stops them. Sessions can be resumed later; background runs can't.`,
         });
-        if (choice !== 0) return;
+        // The dialog blocks, so only Cancel stops the quit. Cancelling and calling app.quit() again
+        // from in here ran the cleanup, but the outer, cancelled quit won and the app lived on with
+        // no window and no API: it took a second ⌘Q.
+        if (choice !== 0) { e.preventDefault(); return; }
       }
       quitting = true;
-      if (busy || running) { app.quit(); return; }
     }
-    // Mark the open sessions to reopen before killing them: each one's exit handler marks it
-    // closed and saves again after the flush below, so `live` alone is gone by the next start.
-    for (const s of store?.state.sessions || []) if (s.live) s.restorable = true;
-    sessions?.killAll();
-    sessions?.stop();
+    store?.flush(); // first, so the keeper knows what was handled
+    sessions?.stop({ keep: restarting });
     runs?.killAll();
     killCondenses();
     remote?.stop();
-    store?.flush();
     server?.stop();
   });
 }

@@ -16,6 +16,7 @@ const paths = {
   mcpConfig: path.join(DATA_DIR, 'mcp-config.json'),
   mcpConfigRuns: path.join(DATA_DIR, 'mcp-config-runs.json'),
   remote: path.join(DATA_DIR, 'remote.json'),
+  keeperSocket: path.join(DATA_DIR, 'keeper.sock'),
   mcpServer: path.join(__dirname, '..', 'mcp', 'stroll-mcp.js'),
   appDir: path.join(__dirname, '..', '..'),
 };
@@ -48,8 +49,8 @@ const DEFAULT_CONFIG = {
   // Notes longer than this many words are long: the trail says so, and with autoCondense
   // Claude drafts a shorter version for the user to review.
   trails: { autoCondense: true, condenseAtWords: 800 },
-  // reopenOnStart: Stroll starts again the sessions that were open when it quit (a restart, an
-  // update, the computer rebooting), so they're back on the computer and the phone.
+  // reopenOnStart: Stroll starts again the sessions that were open when it quit (or the
+  // computer rebooted), so they're back on the computer and the phone.
   sessions: { reopenOnStart: true },
   // Phone access (remote.js). relayUrl: where paired phones find this computer (wss://…).
   // appUrl: where the phone app is served, when that isn't the relay itself.
