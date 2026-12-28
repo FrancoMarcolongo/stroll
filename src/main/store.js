@@ -52,9 +52,8 @@ class Store extends EventEmitter {
     if (!fs.existsSync(this.file)) return emptyState();
     try {
       const s = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      // Anything that was live when the app last quit is gone now; remember which sessions
-      // were open so they can be resumed in one go.
-      for (const sess of s.sessions || []) if (sess.live) { sess.live = false; sess.status = 'closed'; sess.restorable = true; }
+      // Runs that were live when the app last quit are gone now. Sessions may not be: the keeper
+      // knows (sessions.adopt).
       for (const run of s.runs || []) if (run.status === 'running') { run.status = 'interrupted'; run.finishedAt = run.finishedAt || now(); }
       for (const t of s.trails || []) if (t.condense?.status === 'running') t.condense = null;
       return { ...emptyState(), ...s };
@@ -72,9 +71,11 @@ class Store extends EventEmitter {
     this.saveTimer = setTimeout(() => this.flush(), 150);
   }
 
+  // 'saved': the keeper can forget what it told Stroll up to here.
   flush() {
     clearTimeout(this.saveTimer);
     writePrivate(this.file, JSON.stringify(this.state, null, 2));
+    this.emit('saved');
   }
 
   snapshot() { return JSON.parse(JSON.stringify(this.state)); }

@@ -2333,7 +2333,7 @@ function renderBanner() {
     html = `<div class="banner error">${ICON.alert}<span><b>Claude Code isn't installed</b>, or it isn't on your PATH. Install it from <a href="https://claude.com/claude-code">claude.com/claude-code</a>, then restart Stroll.</span></div>`;
   } else if (S.update) {
     const n = S.update.behind;
-    html = `<div class="banner">${ICON.download}<span><b>Update available</b> · ${n} new change${n === 1 ? '' : 's'}. Updating restarts Stroll; open sessions can be resumed after.</span>
+    html = `<div class="banner">${ICON.download}<span><b>Update available</b> · ${n} new change${n === 1 ? '' : 's'}. Updating restarts Stroll; open sessions keep running.</span>
       <button class="btn sm primary" data-act="apply-update">Update and restart</button><button class="btn sm ghost" data-act="dismiss-update">Later</button></div>`;
   }
   el.innerHTML = html;
@@ -2343,7 +2343,7 @@ function renderBanner() {
 async function applyUpdate() {
   const ok = await confirmModal({
     title: 'Update Stroll?',
-    body: 'This pulls the latest version and restarts Stroll. Open sessions end and can be resumed after the restart; running background runs stop.',
+    body: 'This pulls the latest version and restarts Stroll. Open sessions keep running; background runs stop.',
     confirm: 'Update and restart',
   });
   if (!ok) return;
@@ -2603,7 +2603,7 @@ function renderSettings(header, panel) {
         <p class="help">Where sessions and hand-offs start when a to-do has no folder of its own.</p></div>
       <div class="field"><label>Claude Code</label>
         <p class="help">${c.claudeMissing ? '<span class="warn">Not found on your PATH.</span> Install it from claude.com/claude-code, then restart Stroll.' : esc(c.claudePath)}</p></div>
-      ${toggle('set-reopen', c.sessions?.reopenOnStart !== false, 'Reopen sessions when Stroll starts', 'The sessions that were open when it quit (a restart, an update, the computer rebooting) start again, on the computer and the phone. Off, the Overview lists them to resume.')}
+      ${toggle('set-reopen', c.sessions?.reopenOnStart !== false, 'Reopen sessions when Stroll starts', 'The sessions that were open when it quit (or the computer rebooted) start again, on the computer and the phone. Off, the Overview lists them to resume.')}
     </section>
     <section class="set-group"><h3>Terminal</h3>
       <div class="field two">

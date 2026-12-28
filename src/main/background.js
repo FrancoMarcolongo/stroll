@@ -67,7 +67,8 @@ class BackgroundTracker {
 
   // A new transcript (session start, /clear, /resume) is a new process or conversation: what
   // ran before is gone or no longer this conversation's, and its history is not re-read.
-  follow(file) {
+  // `from`: how long it was then.
+  follow(file, from = null) {
     if (!file || file === this.file) return false;
     const had = this.tasks.size > 0;
     this.file = file;
@@ -75,8 +76,17 @@ class BackgroundTracker {
     this.tools.clear();
     this.tasks.clear();
     this.ended.clear();
-    try { this.offset = fs.statSync(file).size; } catch (_) { this.offset = 0; }
+    if (from === null) try { from = fs.statSync(file).size; } catch (_) { from = 0; }
+    this.from = from;
+    this.offset = from;
     return had;
+  }
+
+  // Stroll restarted and the session didn't: reads again from where follow() began, so what
+  // started or ended meanwhile counts, and so does a tool call still waiting for its result.
+  resume(file, from) {
+    this.follow(file, from);
+    this.scan();
   }
 
   list() { return [...this.tasks.values()]; }
